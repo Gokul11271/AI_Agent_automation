@@ -1,0 +1,10 @@
+# Production Database Configuration Template
+# To use PostgreSQL, uncomment the following block and configure parameters.
+# If connection fails or parameters are empty, the platform will automatically fallback to SQLite.
+
+# database_type: "postgres"
+# host: "localhost"
+# port: 5432
+# database: "mt5_trading"
+# user: "postgres"
+# password: "password"

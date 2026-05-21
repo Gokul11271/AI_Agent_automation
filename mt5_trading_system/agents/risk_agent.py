@@ -110,6 +110,10 @@ class RiskAgent(BaseAgent):
                 logger.info(f"[{symbol}] Dynamic Position Sized: {intent['volume']} lots | SL Dist: {sl_distance:.5f} | Balance: {balance:.2f}")
             else:
                 intent['volume'] = 0.01 # Minimum lot size safety
+            
+            if self.risk_config.get('micro_lot_mode', False):
+                intent['volume'] = 0.01
+                logger.info(f"[{symbol}] Micro Lot Mode active. Sized strictly to 0.01 lots.")
 
         # 6. Global Portfolio Exposure Limits & USD Correlation Checks
         if is_approved:

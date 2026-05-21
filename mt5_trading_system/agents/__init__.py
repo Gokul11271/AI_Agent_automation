@@ -6,3 +6,5 @@ from .strategy_agent import StrategyAgent
 from .risk_agent import RiskAgent
 from .execution_agent import ExecutionAgent
 from .audit_agent import AuditAgent
+from .alert_agent import AlertAgent
+

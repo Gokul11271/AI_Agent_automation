@@ -7,9 +7,9 @@ from utils.db_logger import DBLogger
 logger = logging.getLogger("mt5_agent_system.audit_agent")
 
 class AuditAgent(BaseAgent):
-    def __init__(self, event_bus: EventBus, db_path="data/trading_system.db"):
+    def __init__(self, event_bus: EventBus, db_path="data/trading_system.db", pg_config=None):
         super().__init__("AuditAgent", event_bus)
-        self.db_logger = DBLogger(db_path)
+        self.db_logger = DBLogger(db_path, pg_config=pg_config)
         self.order_id_map = {}
         
         # Listen to everything for logging/DB insertion

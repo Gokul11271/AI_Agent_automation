@@ -13,6 +13,7 @@ from agents.strategy_agent import StrategyAgent
 from agents.risk_agent import RiskAgent
 from agents.execution_agent import ExecutionAgent
 from agents.audit_agent import AuditAgent
+from agents.alert_agent import AlertAgent
 
 from strategies.uptrend import UptrendStrategy
 from strategies.downtrend import DowntrendStrategy
@@ -41,13 +42,45 @@ def main():
     if os.path.exists(config_path):
         try:
             with open(config_path, "r") as f:
-                risk_config = yaml.safe_load(f)
+                risk_config = yaml.safe_load(f) or {}
             logger.info(f"Loaded risk limits config from {config_path}")
         except Exception as e:
             logger.error(f"Failed to load yaml config: {e}. Using defaults.")
             risk_config = {"max_daily_loss_pct": 3.0, "max_spread_points": 20, "max_consecutive_losses": 3}
     else:
         risk_config = {"max_daily_loss_pct": 3.0, "max_spread_points": 20, "max_consecutive_losses": 3}
+
+    # Load Alert Credentials
+    credentials = {}
+    creds_path = "config/credentials.yaml"
+    if os.path.exists(creds_path):
+        try:
+            with open(creds_path, "r") as f:
+                credentials = yaml.safe_load(f) or {}
+            logger.info(f"Loaded credentials from {creds_path}")
+        except Exception as e:
+            logger.error(f"Failed to load credentials config: {e}")
+
+    # Load DB Config
+    db_config = {}
+    db_config_path = "config/db_config.yaml"
+    if os.path.exists(db_config_path):
+        try:
+            with open(db_config_path, "r") as f:
+                db_config = yaml.safe_load(f) or {}
+            logger.info(f"Loaded database config from {db_config_path}")
+        except Exception as e:
+            logger.error(f"Failed to load DB config: {e}")
+
+    pg_config = None
+    if db_config.get("database_type") == "postgres":
+        pg_config = {
+            "host": db_config.get("host", "localhost"),
+            "port": int(db_config.get("port", 5432)),
+            "database": db_config.get("database", "mt5_trading"),
+            "user": db_config.get("user", "postgres"),
+            "password": db_config.get("password", "")
+        }
 
     symbols = ["EURUSD", "GBPUSD", "XAUUSD", "NAS100"]
 
@@ -65,7 +98,8 @@ def main():
     strategy_agent = StrategyAgent(event_bus, state_store, strategies)
     risk_agent = RiskAgent(event_bus, risk_config, state_store)
     execution_agent = ExecutionAgent(event_bus, mt5_client, state_store)
-    audit_agent = AuditAgent(event_bus)
+    audit_agent = AuditAgent(event_bus, pg_config=pg_config)
+    alert_agent = AlertAgent(event_bus, credentials)
 
     # Register Agents with Supervisor
     supervisor.register_agent(data_agent)
@@ -75,6 +109,7 @@ def main():
     supervisor.register_agent(risk_agent)
     supervisor.register_agent(execution_agent)
     supervisor.register_agent(audit_agent)
+    supervisor.register_agent(alert_agent)
 
     # Start Dashboard
     try:
