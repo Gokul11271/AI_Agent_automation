@@ -1,0 +1,9 @@
+symbols:
+  - "EURUSD"
+  - "GBPUSD"
+  - "XAUUSD"
+timeframes:
+  regime: "H1"
+  execution: "M5"
+magic_number: 123456
+trade_deviation: 10 # slippage points

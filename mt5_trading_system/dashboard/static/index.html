@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MT5 Quantitative Trading Terminal</title>
+    <!-- Fonts and Icons -->
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- ChartJS -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        /* Embed css inline or fetch styles.css */
+        @import url('/static/styles.css');
+    </style>
+</head>
+<body>
+    <div class="app-container">
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar">
+            <div class="brand">
+                <i class="fa-solid fa-microchip-board logo-icon"></i>
+                <div class="brand-text">
+                    <h2>QUANTUM</h2>
+                    <span>Trading Engine</span>
+                </div>
+            </div>
+            <nav class="nav-menu">
+                <a href="#" class="active"><i class="fa-solid fa-chart-line"></i> Dashboard</a>
+                <a href="#" id="toggle-system-btn" class="sys-btn"><i class="fa-solid fa-power-off"></i> Pause Engine</a>
+            </nav>
+            <div class="system-status-card">
+                <div class="status-indicator">
+                    <span class="pulse green"></span>
+                    <span class="status-label">ENGINE: RUNNING</span>
+                </div>
+                <div class="status-detail">
+                    <p>Latency: <span id="latency-val">12ms</span></p>
+                    <p>Session: <span id="session-val">NY_OVERLAP</span></p>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Main Workspace -->
+        <main class="workspace">
+            <!-- Header bar -->
+            <header class="header">
+                <div class="page-title">
+                    <h1>Mission Control Dashboard</h1>
+                    <p class="subtitle">Live status monitoring and manual action desk</p>
+                </div>
+                <div class="regime-banner" id="regime-badge">
+                    <span class="regime-label">CURRENT REGIME</span>
+                    <span class="regime-value text-glow">SIDEWAYS</span>
+                </div>
+            </header>
+
+            <!-- Top Performance Stats -->
+            <section class="stats-grid">
+                <div class="stat-card glass">
+                    <div class="stat-icon purple"><i class="fa-solid fa-wallet"></i></div>
+                    <div class="stat-info">
+                        <h3>Account Balance</h3>
+                        <div class="stat-value" id="balance-val">$10,000.00</div>
+                    </div>
+                </div>
+                <div class="stat-card glass">
+                    <div class="stat-icon green" id="pnl-icon"><i class="fa-solid fa-coins"></i></div>
+                    <div class="stat-info">
+                        <h3>Daily Return (PnL)</h3>
+                        <div class="stat-value green-text" id="pnl-val">+$0.00 (0.00%)</div>
+                    </div>
+                </div>
+                <div class="stat-card glass">
+                    <div class="stat-icon red"><i class="fa-solid fa-arrow-down-right"></i></div>
+                    <div class="stat-info">
+                        <h3>Max Drawdown</h3>
+                        <div class="stat-value" id="dd-val">0.00%</div>
+                    </div>
+                </div>
+                <div class="stat-card glass">
+                    <div class="stat-icon orange"><i class="fa-solid fa-triangle-exclamation"></i></div>
+                    <div class="stat-info">
+                        <h3>Consecutive Losses</h3>
+                        <div class="stat-value" id="losses-val">0 / 3</div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Dashboard Grid Layout -->
+            <div class="dashboard-grid">
+                <!-- Column 1: Charts & Analytics -->
+                <div class="grid-col chart-section glass">
+                    <div class="card-header">
+                        <h2>Equity Growth Curve</h2>
+                        <span class="card-action"><i class="fa-solid fa-rotate-right"></i></span>
+                    </div>
+                    <div class="chart-container">
+                        <canvas id="equityChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Column 2: Manual Execution Desk -->
+                <div class="grid-col execution-desk glass">
+                    <div class="card-header">
+                        <h2>Manual Action Desk</h2>
+                    </div>
+                    <div class="trade-form">
+                        <div class="input-group">
+                            <label for="trade-symbol">Symbol</label>
+                            <select id="trade-symbol">
+                                <option value="EURUSD">EURUSD</option>
+                            </select>
+                        </div>
+                        <div class="input-group">
+                            <label for="trade-volume">Volume (Lots)</label>
+                            <div class="vol-control">
+                                <input type="number" id="trade-volume" value="0.10" min="0.01" max="5.0" step="0.01">
+                                <div class="quick-vols">
+                                    <button class="vol-btn" data-vol="0.01">0.01</button>
+                                    <button class="vol-btn" data-vol="0.10">0.10</button>
+                                    <button class="vol-btn" data-vol="0.50">0.50</button>
+                                    <button class="vol-btn" data-vol="1.00">1.00</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="desk-stats">
+                            <div class="d-stat">
+                                <span>Bid</span>
+                                <span id="desk-bid">1.10000</span>
+                            </div>
+                            <div class="d-stat">
+                                <span>Ask</span>
+                                <span id="desk-ask">1.10010</span>
+                            </div>
+                            <div class="d-stat">
+                                <span>Spread</span>
+                                <span id="desk-spread">1.0 pip</span>
+                            </div>
+                        </div>
+                        <div class="action-buttons">
+                            <button class="btn-trade buy-btn" id="manual-buy-btn">
+                                <i class="fa-solid fa-arrow-trend-up"></i> BUY (LONG)
+                            </button>
+                            <button class="btn-trade sell-btn" id="manual-sell-btn">
+                                <i class="fa-solid fa-arrow-trend-down"></i> SELL (SHORT)
+                            </button>
+                        </div>
+                        <div id="trade-alert" class="alert hidden">Trade placed successfully</div>
+                    </div>
+                </div>
+
+                <!-- Column 3: Live Indicators -->
+                <div class="grid-col indicators-section glass">
+                    <div class="card-header">
+                        <h2>Technical Indicators</h2>
+                    </div>
+                    <div class="indicators-list">
+                        <div class="ind-row">
+                            <span class="ind-name">RSI (14)</span>
+                            <span class="ind-val" id="ind-rsi">45.2</span>
+                            <div class="ind-bar-container"><div class="ind-bar" id="ind-rsi-bar" style="width: 45.2%;"></div></div>
+                        </div>
+                        <div class="ind-row">
+                            <span class="ind-name">ADX (14)</span>
+                            <span class="ind-val" id="ind-adx">15.4</span>
+                            <div class="ind-bar-container"><div class="ind-bar purple-bar" id="ind-adx-bar" style="width: 15.4%;"></div></div>
+                        </div>
+                        <div class="ind-row">
+                            <span class="ind-name">ATR</span>
+                            <span class="ind-val" id="ind-atr">0.00045</span>
+                        </div>
+                        <div class="ind-row">
+                            <span class="ind-name">Bollinger Band Middle</span>
+                            <span class="ind-val" id="ind-bb-mid">1.10025</span>
+                        </div>
+                        <div class="ind-row">
+                            <span class="ind-name">Consolidation Squeeze</span>
+                            <span class="ind-val text-glow" id="ind-squeeze">NORMAL</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Footer Logs Grid -->
+            <div class="logs-grid">
+                <!-- Left: SQLite Event Logs -->
+                <div class="logs-panel glass">
+                    <div class="card-header">
+                        <h2>System Audit Logs</h2>
+                    </div>
+                    <div class="logs-container" id="system-logs-list">
+                        <!-- Filled by JS -->
+                    </div>
+                </div>
+
+                <!-- Right: Active Positions -->
+                <div class="positions-panel glass">
+                    <div class="card-header">
+                        <h2>Active Positions</h2>
+                    </div>
+                    <div class="table-container">
+                        <table class="positions-table">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Symbol</th>
+                                    <th>Action</th>
+                                    <th>Volume</th>
+                                    <th>Entry Price</th>
+                                    <th>SL</th>
+                                    <th>TP</th>
+                                    <th>PnL</th>
+                                </tr>
+                            </thead>
+                            <tbody id="positions-table-body">
+                                <tr>
+                                    <td colspan="8" class="no-data">No active positions open.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+</body>
+</html>
