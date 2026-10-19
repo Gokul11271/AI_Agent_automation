@@ -20,6 +20,7 @@ class RiskAgent(BaseAgent):
         self.bus.subscribe(EventType.TRADE_INTENT, self.evaluate_intent)
         self.bus.subscribe(EventType.ORDER_EXECUTED, self.handle_order_executed)
         self.bus.subscribe(EventType.REGIME_CHANGE, self.handle_regime_change)
+        self.bus.subscribe(EventType.MARKET_DATA, lambda e: self.record_heartbeat())
 
     def start(self):
         self.is_running = True
@@ -43,27 +44,29 @@ class RiskAgent(BaseAgent):
         is_approved = True
         reason = ""
         
-        # 1. Check Cooldowns
-        # 1a. Loss Cooldown (5 minutes / 300 seconds)
-        if symbol in self.last_loss_time:
-            time_since_loss = current_time - self.last_loss_time[symbol]
-            if time_since_loss < 300:
-                is_approved = False
-                reason = f"Loss cooldown active ({300 - time_since_loss:.1f}s remaining)"
-                
-        # 1b. Volatility Spike Cooldown (5 minutes / 300 seconds)
-        if is_approved and symbol in self.last_vol_spike_time:
-            time_since_spike = current_time - self.last_vol_spike_time[symbol]
-            if time_since_spike < 300:
-                is_approved = False
-                reason = f"Volatility spike cooldown active ({300 - time_since_spike:.1f}s remaining)"
-                
-        # 1c. Regime Change Cooldown (3 minutes / 180 seconds)
-        if is_approved and symbol in self.last_regime_change_time:
-            time_since_shift = current_time - self.last_regime_change_time[symbol]
-            if time_since_shift < 180:
-                is_approved = False
-                reason = f"Regime change cooldown active ({180 - time_since_shift:.1f}s remaining)"
+        # 1. Check Cooldowns (automated trades only; manual operator trades bypass cooldown)
+        is_manual = intent.get('is_manual', False)
+        if not is_manual:
+            # 1a. Loss Cooldown (5 minutes / 300 seconds)
+            if symbol in self.last_loss_time:
+                time_since_loss = current_time - self.last_loss_time[symbol]
+                if time_since_loss < 300:
+                    is_approved = False
+                    reason = f"Loss cooldown active ({300 - time_since_loss:.1f}s remaining)"
+                    
+            # 1b. Volatility Spike Cooldown (5 minutes / 300 seconds)
+            if is_approved and symbol in self.last_vol_spike_time:
+                time_since_spike = current_time - self.last_vol_spike_time[symbol]
+                if time_since_spike < 300:
+                    is_approved = False
+                    reason = f"Volatility spike cooldown active ({300 - time_since_spike:.1f}s remaining)"
+                    
+            # 1c. Regime Change Cooldown (3 minutes / 180 seconds)
+            if is_approved and symbol in self.last_regime_change_time:
+                time_since_shift = current_time - self.last_regime_change_time[symbol]
+                if time_since_shift < 180:
+                    is_approved = False
+                    reason = f"Regime change cooldown active ({180 - time_since_shift:.1f}s remaining)"
 
         # 2. Check Max Daily Loss
         if is_approved:

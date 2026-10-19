@@ -108,6 +108,11 @@ async def get_recent_trades():
     except Exception as e:
         return {"status": "error", "message": str(e)}
 
+@app.get("/api/state")
+@app.get("/api/metrics")
+async def get_metrics():
+    return get_system_state_snapshot()
+
 @app.get("/api/logs")
 async def get_recent_logs():
     global db_path_ref

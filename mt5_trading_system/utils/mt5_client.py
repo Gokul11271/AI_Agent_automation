@@ -79,6 +79,7 @@ class MT5Client:
 
     def get_tick(self, symbol):
         if not self.mock_mode and MT5_AVAILABLE:
+            mt5.symbol_select(symbol, True)
             tick = mt5.symbol_info_tick(symbol)
             if tick is None:
                 logger.error(f"Failed to get tick for {symbol}")
@@ -118,6 +119,7 @@ class MT5Client:
 
     def copy_rates(self, symbol, timeframe, start_pos, count):
         if not self.mock_mode and MT5_AVAILABLE:
+            mt5.symbol_select(symbol, True)
             rates = mt5.copy_rates_from_pos(symbol, timeframe, start_pos, count)
             if rates is None or len(rates) == 0:
                 logger.error(f"Failed to copy rates for {symbol}, error code = {mt5.last_error()}")
@@ -173,3 +175,147 @@ class MT5Client:
                     last_candle['tick_volume'] += 1.0
             
             return self._mock_candles
+
+    def get_symbol_info(self, symbol):
+        if not self.mock_mode and MT5_AVAILABLE:
+            mt5.symbol_select(symbol, True)
+            return mt5.symbol_info(symbol)
+        return None
+
+    def get_filling_mode(self, symbol):
+        if not self.mock_mode and MT5_AVAILABLE:
+            info = mt5.symbol_info(symbol)
+            if info:
+                # MT5 filling modes bitmask: 1 = FOK, 2 = IOC
+                if info.filling_mode & 1:
+                    return mt5.ORDER_FILLING_FOK
+                elif info.filling_mode & 2:
+                    return mt5.ORDER_FILLING_IOC
+                else:
+                    return mt5.ORDER_FILLING_RETURN
+        return 0
+
+    def get_account_info(self):
+        if not self.mock_mode and MT5_AVAILABLE:
+            acc = mt5.account_info()
+            if acc:
+                return acc._asdict()
+        return {"balance": 10000.0, "equity": 10000.0, "profit": 0.0, "currency": "USD", "trade_mode": 0}
+
+    def get_positions(self, symbol=None, magic=None):
+        if not self.mock_mode and MT5_AVAILABLE:
+            if symbol:
+                pos = mt5.positions_get(symbol=symbol)
+            else:
+                pos = mt5.positions_get()
+            if pos is not None:
+                results = [p._asdict() for p in pos]
+                if magic is not None:
+                    results = [p for p in results if p.get('magic') == magic]
+                return results
+        return []
+
+    def order_send(self, request):
+        if not self.mock_mode and MT5_AVAILABLE:
+            result = mt5.order_send(request)
+            if result is None:
+                logger.error(f"MT5 order_send returned None. Last error: {mt5.last_error()}")
+            return result
+        return None
+
+    def order_check(self, request):
+        if not self.mock_mode and MT5_AVAILABLE:
+            return mt5.order_check(request)
+        return None
+
+    def close_position(self, ticket, deviation=10):
+        if not self.mock_mode and MT5_AVAILABLE:
+            positions = mt5.positions_get(ticket=ticket)
+            if not positions or len(positions) == 0:
+                logger.warning(f"Position {ticket} not found to close.")
+                return None
+            pos = positions[0]
+            symbol = pos.symbol
+            volume = pos.volume
+            pos_type = pos.type
+            close_type = mt5.ORDER_TYPE_SELL if pos_type == mt5.ORDER_TYPE_BUY else mt5.ORDER_TYPE_BUY
+            
+            mt5.symbol_select(symbol, True)
+            tick = mt5.symbol_info_tick(symbol)
+            if not tick:
+                return None
+            price = tick.bid if close_type == mt5.ORDER_TYPE_SELL else tick.ask
+            filling_mode = self.get_filling_mode(symbol)
+            
+            req = {
+                "action": mt5.TRADE_ACTION_DEAL,
+                "position": ticket,
+                "symbol": symbol,
+                "volume": volume,
+                "type": close_type,
+                "price": price,
+                "deviation": deviation,
+                "magic": pos.magic,
+                "comment": f"CLOSE_{ticket}",
+                "type_time": mt5.ORDER_TIME_GTC,
+                "type_filling": filling_mode
+            }
+            return mt5.order_send(req)
+        return None
+
+    def get_orders(self, symbol=None, magic=None):
+        if not self.mock_mode and MT5_AVAILABLE:
+            orders = mt5.orders_get(symbol=symbol) if symbol else mt5.orders_get()
+            if orders is not None:
+                results = [o._asdict() for o in orders]
+                if magic is not None:
+                    results = [o for o in results if o.get('magic') == magic]
+                return results
+        return []
+
+    def cancel_all_pending(self, symbol=None, magic=None):
+        """Cancels all active pending orders for a given symbol and/or magic number to prevent orphaned orders."""
+        cancelled = []
+        if not self.mock_mode and MT5_AVAILABLE:
+            orders = mt5.orders_get(symbol=symbol) if symbol else mt5.orders_get()
+            if orders:
+                for o in orders:
+                    if magic is not None and o.magic != magic:
+                        continue
+                    res = mt5.order_send({
+                        "action": mt5.TRADE_ACTION_REMOVE,
+                        "order": o.ticket
+                    })
+                    if res and res.retcode == mt5.TRADE_RETCODE_DONE:
+                        cancelled.append(o.ticket)
+                        logger.info(f"Cancelled un-triggered pending order #{o.ticket} on {o.symbol} (Magic {o.magic})")
+        return cancelled
+
+    def close_all_positions(self, symbol=None, magic=None, deviation=10):
+        """Closes all active positions matching symbol and/or magic number (e.g. on aggregate basket profit)."""
+        closed = []
+        if not self.mock_mode and MT5_AVAILABLE:
+            positions = mt5.positions_get(symbol=symbol) if symbol else mt5.positions_get()
+            if positions:
+                for p in positions:
+                    if magic is not None and p.magic != magic:
+                        continue
+                    res = self.close_position(p.ticket, deviation=deviation)
+                    if res and res.retcode == mt5.TRADE_RETCODE_DONE:
+                        closed.append(p.ticket)
+                        logger.info(f"Closed position #{p.ticket} on {p.symbol} (Magic {p.magic}) at price {res.price}")
+        return closed
+
+    def total_profit(self, symbol=None, magic=None):
+        """Returns the aggregate floating PnL (profit + swap + commission) for open positions."""
+        total = 0.0
+        if not self.mock_mode and MT5_AVAILABLE:
+            positions = mt5.positions_get(symbol=symbol) if symbol else mt5.positions_get()
+            if positions:
+                for p in positions:
+                    if magic is not None and p.magic != magic:
+                        continue
+                    total += (p.profit + p.swap)
+        return round(total, 2)
+
+

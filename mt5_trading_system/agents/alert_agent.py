@@ -20,6 +20,7 @@ class AlertAgent(BaseAgent):
         self.bus.subscribe(EventType.ORDER_STATUS, self.handle_order_status)
         self.bus.subscribe(EventType.SYSTEM_START, self.handle_system_start)
         self.bus.subscribe(EventType.SYSTEM_STOP, self.handle_system_stop)
+        self.bus.subscribe(EventType.MARKET_DATA, lambda e: self.record_heartbeat())
 
     def start(self):
         self.is_running = True

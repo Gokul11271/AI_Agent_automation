@@ -15,9 +15,7 @@ from agents.execution_agent import ExecutionAgent
 from agents.audit_agent import AuditAgent
 from agents.alert_agent import AlertAgent
 
-from strategies.uptrend import UptrendStrategy
-from strategies.downtrend import DowntrendStrategy
-from strategies.sideways import SidewaysStrategy
+from strategies.patterns.adaptive_controller import AdaptivePatternController
 
 from utils.mt5_client import MT5Client
 from utils.logger import setup_logging
@@ -36,6 +34,27 @@ def main():
     # MT5 Client Setup
     mt5_client = MT5Client()
     mt5_client.initialize()
+
+    # Load Settings
+    settings = {}
+    settings_path = "config/settings.yaml"
+    if os.path.exists(settings_path):
+        try:
+            with open(settings_path, "r") as f:
+                settings = yaml.safe_load(f) or {}
+            logger.info(f"Loaded platform settings from {settings_path}")
+        except Exception as e:
+            logger.error(f"Failed to load settings: {e}")
+
+    symbols = settings.get("symbols", ["EURUSD", "GBPUSD", "XAUUSD", "NAS100"])
+    magic_number = settings.get("magic_number", 123456)
+    deviation = settings.get("trade_deviation", 10)
+
+    # Sync live demo account balance
+    acc = mt5_client.get_account_info()
+    if acc and 'balance' in acc:
+        state_store.balance = float(acc['balance'])
+        logger.info(f"Connected to MT5 Demo Account '{acc.get('name')}' (Login: {acc.get('login')}) on {acc.get('server')}. Balance: ${state_store.balance:,.2f} {acc.get('currency', 'USD')}")
 
     # Load Configs from YAML
     config_path = "config/risk_limits.yaml"
@@ -82,13 +101,15 @@ def main():
             "password": db_config.get("password", "")
         }
 
-    symbols = ["EURUSD", "GBPUSD", "XAUUSD", "NAS100"]
-
-    # Initialize Strategies
+    # Initialize Adaptive Multi-Pattern Controller
+    # Single controller routes to RANGE/TREND/VOLATILITY patterns based on regime
+    adaptive_controller = AdaptivePatternController(mt5_client=mt5_client, event_bus=event_bus)
     strategies = {
-        MarketRegime.UPTREND: UptrendStrategy(),
-        MarketRegime.DOWNTREND: DowntrendStrategy(),
-        MarketRegime.SIDEWAYS: SidewaysStrategy(),
+        MarketRegime.UPTREND: adaptive_controller,
+        MarketRegime.DOWNTREND: adaptive_controller,
+        MarketRegime.SIDEWAYS: adaptive_controller,
+        MarketRegime.VOLATILE: adaptive_controller,
+        MarketRegime.NEWS: adaptive_controller,
     }
 
     # Initialize Agents
@@ -97,7 +118,7 @@ def main():
     regime_agent = RegimeAgent(event_bus, state_store)
     strategy_agent = StrategyAgent(event_bus, state_store, strategies)
     risk_agent = RiskAgent(event_bus, risk_config, state_store)
-    execution_agent = ExecutionAgent(event_bus, mt5_client, state_store)
+    execution_agent = ExecutionAgent(event_bus, mt5_client, state_store, magic_number=magic_number, deviation=deviation)
     audit_agent = AuditAgent(event_bus, pg_config=pg_config)
     alert_agent = AlertAgent(event_bus, credentials)
 
@@ -110,6 +131,7 @@ def main():
     supervisor.register_agent(execution_agent)
     supervisor.register_agent(audit_agent)
     supervisor.register_agent(alert_agent)
+
 
     # Start Dashboard
     try:

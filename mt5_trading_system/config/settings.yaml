@@ -2,8 +2,55 @@ symbols:
   - "EURUSD"
   - "GBPUSD"
   - "XAUUSD"
+  - "NAS100"
+
 timeframes:
   regime: "H1"
   execution: "M5"
+
 magic_number: 123456
-trade_deviation: 10 # slippage points
+trade_deviation: 10  # slippage points
+
+# ============================================================
+# Adaptive Multi-Pattern Controller Configuration
+# ============================================================
+adaptive_patterns:
+  # Pattern 1: Range Grid (Dual-Side) — ADX < 20, sideways
+  range:
+    default_gap: 2.0       # Base gap ($) for XAUUSD
+    profit_target: 5.0     # Basket profit target ($)
+  # Pattern 2: Trend Grid (One-Way) — ADX > 25, strong momentum
+  trend:
+    default_gap: 3.0
+    profit_target: 10.0
+  # Pattern 3: Volatility Defensive (Wide-Gap) — ATR spike >= 1.5x
+  volatility:
+    wide_gap: 6.0
+    profit_target: 15.0
+
+# Per-symbol overrides (optional)
+symbol_config:
+  XAUUSD:
+    range_gap: 1.50
+    trend_gap: 3.00
+    vol_gap: 6.00
+    contract_size: 100.0
+    digits: 2
+  EURUSD:
+    range_gap: 0.0015
+    trend_gap: 0.0025
+    vol_gap: 0.0040
+    contract_size: 100000.0
+    digits: 5
+  GBPUSD:
+    range_gap: 0.0015
+    trend_gap: 0.0025
+    vol_gap: 0.0040
+    contract_size: 100000.0
+    digits: 5
+  NAS100:
+    range_gap: 10.0
+    trend_gap: 20.0
+    vol_gap: 40.0
+    contract_size: 10.0
+    digits: 1

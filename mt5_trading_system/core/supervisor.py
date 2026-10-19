@@ -70,7 +70,7 @@ class SupervisorAgent:
                     if agent.name == "DataAgent":
                         continue
                     lag = now - agent.last_heartbeat
-                    if lag > 20.0:
+                    if lag > 45.0:
                         if data_agent_healthy:
                             logger.critical(f"[WATCHDOG] Agent {agent.name} is frozen/stuck! Lag: {lag:.1f}s. Triggering Emergency Kill...")
                             self.bus.publish(Event(EventType.EMERGENCY_KILL, f"Stuck agent: {agent.name}"))

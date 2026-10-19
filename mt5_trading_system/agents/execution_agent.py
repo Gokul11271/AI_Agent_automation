@@ -7,11 +7,19 @@ from core.event_bus import EventBus, Event, EventType
 
 logger = logging.getLogger("mt5_agent_system.execution_agent")
 
+try:
+    import MetaTrader5 as mt5
+    MT5_AVAILABLE = True
+except ImportError:
+    MT5_AVAILABLE = False
+
 class ExecutionAgent(BaseAgent):
-    def __init__(self, event_bus: EventBus, mt5_client, state_store):
+    def __init__(self, event_bus: EventBus, mt5_client, state_store, magic_number=123456, deviation=10):
         super().__init__("ExecutionAgent", event_bus)
         self.mt5 = mt5_client
         self.state_store = state_store
+        self.magic_number = magic_number
+        self.deviation = deviation
         self.thread = None
         
         self.bus.subscribe(EventType.ORDER_APPROVED, self.execute_order)
@@ -36,7 +44,7 @@ class ExecutionAgent(BaseAgent):
         
         symbol = intent.get('symbol')
         action = intent.get('action')
-        volume = intent.get('volume')
+        volume = intent.get('volume', 0.01)
         price = intent.get('price')
         sl = intent.get('sl')
         tp = intent.get('tp')
@@ -60,7 +68,7 @@ class ExecutionAgent(BaseAgent):
         }))
 
         # Live Execution or Mock Execution
-        if getattr(self.mt5, 'mock_mode', True):
+        if getattr(self.mt5, 'mock_mode', True) or not MT5_AVAILABLE:
             # Simulate latency (100ms)
             time.sleep(0.100)
             
@@ -82,6 +90,7 @@ class ExecutionAgent(BaseAgent):
             # Populate StateStore open positions
             self.state_store.open_positions[client_order_id] = {
                 "client_order_id": client_order_id,
+                "ticket": None,
                 "symbol": symbol,
                 "action": action,
                 "volume": volume,
@@ -105,20 +114,145 @@ class ExecutionAgent(BaseAgent):
                 "timestamp": time.time()
             }))
         else:
-            # Real MT5 Terminal Order Placement goes here
-            # Since MT5 requires specific structure:
-            # result = self.mt5.order_send(...)
-            # ...
-            pass
+            # Live MT5 Broker Execution
+            try:
+                symbol_info = self.mt5.get_symbol_info(symbol)
+                if not symbol_info:
+                    logger.error(f"[{symbol}] Failed to get symbol info for live execution.")
+                    self.bus.publish(Event(EventType.ORDER_STATUS, {
+                        "client_order_id": client_order_id,
+                        "symbol": symbol,
+                        "status": "REJECTED",
+                        "reason": "Symbol not found in MT5",
+                        "timestamp": time.time()
+                    }))
+                    return
+
+                digits = symbol_info.digits
+                vol_step = symbol_info.volume_step or 0.01
+                vol_min = symbol_info.volume_min or 0.01
+                vol_max = symbol_info.volume_max or 100.0
+
+                # Ensure volume adheres to broker step limits
+                adj_volume = round(round(float(volume) / vol_step) * vol_step, 2)
+                adj_volume = max(vol_min, min(vol_max, adj_volume))
+
+                tick = self.mt5.get_tick(symbol)
+                if not tick:
+                    logger.error(f"[{symbol}] Failed to fetch live tick for order placement.")
+                    self.bus.publish(Event(EventType.ORDER_STATUS, {
+                        "client_order_id": client_order_id,
+                        "symbol": symbol,
+                        "status": "REJECTED",
+                        "reason": "Live tick unavailable",
+                        "timestamp": time.time()
+                    }))
+                    return
+
+                order_type = mt5.ORDER_TYPE_BUY if action == 'BUY' else mt5.ORDER_TYPE_SELL
+                exec_price = float(tick.ask) if action == 'BUY' else float(tick.bid)
+                exec_price = round(exec_price, digits)
+                sl_price = round(float(sl), digits) if sl else 0.0
+                tp_price = round(float(tp), digits) if tp else 0.0
+                filling_mode = self.mt5.get_filling_mode(symbol)
+
+                request = {
+                    "action": mt5.TRADE_ACTION_DEAL,
+                    "symbol": symbol,
+                    "volume": float(adj_volume),
+                    "type": order_type,
+                    "price": exec_price,
+                    "sl": sl_price,
+                    "tp": tp_price,
+                    "deviation": int(self.deviation),
+                    "magic": int(self.magic_number),
+                    "comment": f"AGT_{client_order_id}",
+                    "type_time": mt5.ORDER_TIME_GTC,
+                    "type_filling": filling_mode
+                }
+
+                logger.info(f"[{symbol}] Sending LIVE MT5 Deal Request: {request}")
+                result = self.mt5.order_send(request)
+
+                if result and result.retcode == mt5.TRADE_RETCODE_DONE:
+                    actual_price = result.price if result.price > 0 else exec_price
+                    ticket = result.order or result.deal
+                    logger.info(f"[{symbol}] LIVE MT5 ORDER FILLED! Ticket: {ticket} | Deal: {result.deal} | Price: {actual_price} | ClientID: {client_order_id}")
+                    
+                    self.bus.publish(Event(EventType.ORDER_STATUS, {
+                        "client_order_id": client_order_id,
+                        "ticket": ticket,
+                        "deal": result.deal,
+                        "symbol": symbol,
+                        "action": action,
+                        "volume": adj_volume,
+                        "price": actual_price,
+                        "sl": sl_price,
+                        "tp": tp_price,
+                        "status": "FILLED",
+                        "timestamp": time.time()
+                    }))
+
+                    self.state_store.open_positions[client_order_id] = {
+                        "client_order_id": client_order_id,
+                        "ticket": ticket,
+                        "deal": result.deal,
+                        "symbol": symbol,
+                        "action": action,
+                        "volume": adj_volume,
+                        "price": actual_price,
+                        "sl": sl_price,
+                        "tp": tp_price,
+                        "status": "OPEN",
+                        "timestamp": time.time(),
+                        "pnl": 0.0
+                    }
+
+                    self.bus.publish(Event(EventType.ORDER_EXECUTED, {
+                        "client_order_id": client_order_id,
+                        "ticket": ticket,
+                        "symbol": symbol,
+                        "action": action,
+                        "volume": adj_volume,
+                        "price": actual_price,
+                        "sl": sl_price,
+                        "tp": tp_price,
+                        "status": "OPEN",
+                        "timestamp": time.time()
+                    }))
+                else:
+                    err_msg = result.comment if result else f"MT5 error {mt5.last_error()}"
+                    retcode = result.retcode if result else -1
+                    logger.error(f"[{symbol}] LIVE MT5 ORDER REJECTED! Retcode: {retcode} | Message: {err_msg}")
+                    self.bus.publish(Event(EventType.ORDER_STATUS, {
+                        "client_order_id": client_order_id,
+                        "symbol": symbol,
+                        "status": "REJECTED",
+                        "reason": f"MT5 Retcode {retcode}: {err_msg}",
+                        "timestamp": time.time()
+                    }))
+                    self.bus.publish(Event(EventType.ORDER_FAILED, {
+                        "client_order_id": client_order_id,
+                        "symbol": symbol,
+                        "retcode": retcode,
+                        "comment": err_msg
+                    }))
+            except Exception as e:
+                logger.error(f"[{symbol}] Unexpected exception in live order execution: {e}", exc_info=True)
+                self.bus.publish(Event(EventType.ORDER_STATUS, {
+                    "client_order_id": client_order_id,
+                    "symbol": symbol,
+                    "status": "REJECTED",
+                    "reason": str(e),
+                    "timestamp": time.time()
+                }))
 
     def _resync_loop(self):
         while self.is_running:
             self.record_heartbeat()
             try:
-                # Sync logic:
-                # Check active positions in self.state_store.open_positions
-                # In Mock Mode, we simulate tick updates on the open positions and close them if they hit SL/TP
-                if getattr(self.mt5, 'mock_mode', True):
+                if getattr(self.mt5, 'mock_mode', True) or not MT5_AVAILABLE:
+                    # In Mock Mode, simulate tick updates on the open positions and close if SL/TP hit
                     to_remove = []
                     for cid, pos in list(self.state_store.open_positions.items()):
                         symbol = pos['symbol']
@@ -131,8 +265,6 @@ class ExecutionAgent(BaseAgent):
                         sl = pos['sl']
                         tp = pos['tp']
                         
-                        # Calculate floating PnL
-                        # FX contract sizing = 100k
                         contract_size = 100000.0
                         if "XAU" in symbol:
                             contract_size = 100.0
@@ -143,12 +275,12 @@ class ExecutionAgent(BaseAgent):
                         
                         if action == 'BUY':
                             pnl = (current_price - pos['price']) * point_val
-                            hit_sl = current_price <= sl
-                            hit_tp = current_price >= tp
+                            hit_sl = current_price <= sl if sl else False
+                            hit_tp = current_price >= tp if tp else False
                         else:
                             pnl = (pos['price'] - current_price) * point_val
-                            hit_sl = current_price >= sl
-                            hit_tp = current_price <= tp
+                            hit_sl = current_price >= sl if sl else False
+                            hit_tp = current_price <= tp if tp else False
                             
                         pos['pnl'] = pnl
                         
@@ -174,9 +306,65 @@ class ExecutionAgent(BaseAgent):
                         if cid in self.state_store.open_positions:
                             del self.state_store.open_positions[cid]
                 else:
-                    # In real broker mode, query active positions from MT5
-                    # Compare with self.state_store.open_positions and synchronize
-                    pass
+                    # Live Broker Mode: Sync active positions from MT5
+                    active_positions = self.mt5.get_positions()
+                    mt5_ticket_map = {p['ticket']: p for p in active_positions}
+                    
+                    # Update real-time account balance & equity
+                    acc = self.mt5.get_account_info()
+                    if acc and 'balance' in acc:
+                        self.state_store.balance = float(acc['balance'])
+                    
+                    to_remove = []
+                    for cid, pos in list(self.state_store.open_positions.items()):
+                        ticket = pos.get('ticket')
+                        if ticket and ticket in mt5_ticket_map:
+                            # Position is still active in MT5 terminal -> update floating profit
+                            mt5_pos = mt5_ticket_map[ticket]
+                            pos['pnl'] = float(mt5_pos.get('profit', 0.0))
+                        elif ticket:
+                            # Position was closed in MT5 (hit SL, TP, or closed by broker)
+                            deals = mt5.history_deals_get(position=ticket)
+                            pnl = pos.get('pnl', 0.0)
+                            close_price = pos.get('price', 0.0)
+                            if deals:
+                                out_deals = [d for d in deals if d.entry == mt5.DEAL_ENTRY_OUT]
+                                if out_deals:
+                                    pnl = sum(d.profit + d.swap + d.commission for d in out_deals)
+                                    close_price = out_deals[-1].price
+                                else:
+                                    pnl = sum(d.profit + d.swap + d.commission for d in deals)
+                                    close_price = deals[-1].price
+                            
+                            logger.info(f"[{pos['symbol']}] Live MT5 Position {ticket} CLOSED. Final PnL: ${pnl:.2f} at {close_price}")
+                            
+                            self.bus.publish(Event(EventType.ORDER_STATUS, {
+                                "client_order_id": cid,
+                                "ticket": ticket,
+                                "symbol": pos['symbol'],
+                                "action": pos['action'],
+                                "volume": pos['volume'],
+                                "price": close_price,
+                                "sl": pos.get('sl'),
+                                "tp": pos.get('tp'),
+                                "status": "CLOSED",
+                                "pnl": pnl,
+                                "timestamp": time.time()
+                            }))
+                            
+                            # Update system stats
+                            self.state_store.daily_pnl += pnl
+                            if pnl < 0:
+                                self.state_store.consecutive_losses += 1
+                            else:
+                                self.state_store.consecutive_losses = 0
+                                
+                            to_remove.append(cid)
+                            
+                    for cid in to_remove:
+                        if cid in self.state_store.open_positions:
+                            del self.state_store.open_positions[cid]
             except Exception as e:
                 logger.error(f"Error in ExecutionAgent resync: {e}")
             time.sleep(1.0)
+
