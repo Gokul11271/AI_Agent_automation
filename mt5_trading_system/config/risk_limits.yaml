@@ -2,7 +2,14 @@ max_risk_per_trade_pct: 1.0 # 1% of account balance
 max_daily_loss_pct: 3.0 # Max 3% loss per day
 max_concurrent_trades: 3
 max_exposure_per_symbol_lots: 1.0
+max_order_volume: 0.50 # Hard ceiling on single order volume
+min_reward_to_risk_ratio: 1.2 # Hard reject if RR < 1.2
 max_spread_points: 20
+max_gold_spread_points: 40
+max_index_spread_points: 250
 max_slippage_points: 5
 cooldown_minutes_after_loss: 15
 max_consecutive_losses: 3
+max_portfolio_risk_pct: 5.0
+max_basket_downside_risk_dollars: 500.0 # Basket max loss limit
+include_floating_in_daily_loss: true

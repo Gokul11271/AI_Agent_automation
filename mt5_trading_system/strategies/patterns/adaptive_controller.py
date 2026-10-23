@@ -64,22 +64,27 @@ class AdaptivePatternController(BaseStrategy):
             except Exception as e:
                 logger.error(f"[{symbol}] Error cancelling pending orders on transition: {e}")
 
-    def _manage_unified_basket(self, symbol: str, profit_target: float):
+    def _manage_unified_basket(self, symbol: str, profit_target: float, max_loss_target: float = 200.0):
         """
         Unified Position Management:
         Evaluates overall aggregate floating PnL (total_profit) across all open positions.
-        If aggregate profit >= target, closes all positions simultaneously and secures profits.
+        - If aggregate profit >= target, closes all positions and secures profits.
+        - If aggregate loss <= -max_loss_target, closes all positions to enforce hard basket downside stop.
         """
         if not self.mt5_client:
             return
 
         try:
             current_profit = self.mt5_client.total_profit(symbol=symbol, magic=self.magic_number)
-            if current_profit >= profit_target:
+            hit_target = current_profit >= profit_target
+            hit_stop = current_profit <= -abs(max_loss_target)
+            
+            if hit_target or hit_stop:
                 now = time.time()
                 last_close = self.last_basket_close_time.get(symbol, 0)
                 if now - last_close > 5.0: # 5 second debounce
-                    logger.info(f"[BASKET PROFIT] [{symbol}] UNIFIED BASKET PROFIT TARGET HIT: ${current_profit:.2f} >= ${profit_target:.2f}! Closing all open positions...")
+                    reason_str = "PROFIT TARGET HIT" if hit_target else "HARD DOWNSIDE STOP HIT"
+                    logger.info(f"[BASKET EXIT] [{symbol}] {reason_str}: ${current_profit:.2f} (Target: +${profit_target:.2f}, MaxLoss: -${abs(max_loss_target):.2f})! Closing positions...")
                     closed = self.mt5_client.close_all_positions(symbol=symbol, magic=self.magic_number)
                     self.last_basket_close_time[symbol] = now
                     logger.info(f"[{symbol}] Basket closed: {len(closed)} positions liquidated.")

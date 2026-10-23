@@ -109,5 +109,5 @@ class RegimeAgent(BaseAgent):
         # Publish change if necessary
         if prev_regime != detected_regime:
             logger.info(f"[{symbol}] Regime changed from {prev_regime} to {detected_regime}")
-            self.bus.publish(Event(EventType.REGIME_CHANGE, {"symbol": symbol, "regime": detected_regime}))
+            self.bus.publish(Event(EventType.REGIME_CHANGE, {"symbol": symbol, "regime": detected_regime, "old_regime": prev_regime}))
 

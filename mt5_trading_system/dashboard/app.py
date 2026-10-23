@@ -180,6 +180,10 @@ def get_system_state_snapshot():
             "ema20": state.ema_20,
             "ema50": state.ema_50,
             "ema200": state.ema_200,
+            "bb_middle": state.bb_middle,
+            "bb_upper": state.bb_upper,
+            "bb_lower": state.bb_lower,
+            "macd": state.macd,
             "session": state.session,
             "is_consolidating": state.is_consolidating
         }

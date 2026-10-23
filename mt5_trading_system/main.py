@@ -25,15 +25,15 @@ def main():
     logger = logging.getLogger("mt5_agent_system.main")
     logger.info("Initializing MT5 Agent System...")
 
-    # Initialize Core
-    event_bus = EventBus()
-    state_store = StateStore()
-    state_store.recover_state()
-    supervisor = SupervisorAgent(event_bus)
-
     # MT5 Client Setup
     mt5_client = MT5Client()
     mt5_client.initialize()
+
+    # Initialize Core
+    event_bus = EventBus()
+    state_store = StateStore()
+    state_store.recover_state(mt5_client=mt5_client)
+    supervisor = SupervisorAgent(event_bus)
 
     # Load Settings
     settings = {}

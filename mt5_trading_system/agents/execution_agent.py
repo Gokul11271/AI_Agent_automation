@@ -324,6 +324,9 @@ class ExecutionAgent(BaseAgent):
                             pos['pnl'] = float(mt5_pos.get('profit', 0.0))
                         elif ticket:
                             # Position was closed in MT5 (hit SL, TP, or closed by broker)
+                            if not hasattr(self, '_processed_closed_tickets'):
+                                self._processed_closed_tickets = set()
+
                             deals = mt5.history_deals_get(position=ticket)
                             pnl = pos.get('pnl', 0.0)
                             close_price = pos.get('price', 0.0)
@@ -352,13 +355,21 @@ class ExecutionAgent(BaseAgent):
                                 "timestamp": time.time()
                             }))
                             
-                            # Update system stats
-                            self.state_store.daily_pnl += pnl
-                            if pnl < 0:
-                                self.state_store.consecutive_losses += 1
-                            else:
-                                self.state_store.consecutive_losses = 0
+                            # Update system stats idempotently
+                            if ticket not in self._processed_closed_tickets:
+                                self._processed_closed_tickets.add(ticket)
+                                self.state_store.daily_pnl += pnl
+                                if pnl < 0:
+                                    self.state_store.consecutive_losses += 1
+                                else:
+                                    self.state_store.consecutive_losses = 0
                                 
+                                # Check if daily loss limit was reached
+                                max_daily_loss = float(getattr(self.state_store, 'daily_start_balance', self.state_store.balance) or 10000.0) * 0.03
+                                if self.state_store.daily_pnl <= -max_daily_loss:
+                                    self.state_store.daily_loss_lockout = True
+                                    self.state_store.persist_daily_state()
+                                    
                             to_remove.append(cid)
                             
                     for cid in to_remove:

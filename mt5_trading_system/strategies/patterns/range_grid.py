@@ -55,12 +55,12 @@ class RangeGridPattern(BaseStrategy):
         # If price is in lower half of range / oversold, initiate BUY; if upper half, initiate SELL
         if price <= bb_middle or rsi < 50.0:
             action = "BUY"
-            sl = price - max(0.0001, 2.5 * gap)
-            tp = price + max(0.0002, 1.5 * gap)
+            sl = price - max(0.0001, 1.5 * gap)
+            tp = price + max(0.0002, 2.25 * gap) # Minimum 1.5:1 R:R ratio
         else:
             action = "SELL"
-            sl = price + max(0.0001, 2.5 * gap)
-            tp = price - max(0.0002, 1.5 * gap)
+            sl = price + max(0.0001, 1.5 * gap)
+            tp = price - max(0.0002, 2.25 * gap) # Minimum 1.5:1 R:R ratio
 
         self.grid_levels[symbol].append(price)
         logger.info(f"[{symbol}] RANGE GRID TRIGGER: {action} @ {price:.5f} (Gap: {gap:.4f}, ATR: {atr:.5f}, ADX: {adx:.1f})")
