@@ -306,16 +306,67 @@ class MT5Client:
                         logger.info(f"Closed position #{p.ticket} on {p.symbol} (Magic {p.magic}) at price {res.price}")
         return closed
 
-    def total_profit(self, symbol=None, magic=None):
-        """Returns the aggregate floating PnL (profit + swap + commission) for open positions."""
-        total = 0.0
+    def total_profit(self, symbol=None, magic=None, include_commission=True, commission_per_lot_rt=32.20):
+        """
+        Returns the aggregate floating PnL for open positions.
+        When include_commission=True (default), deducts estimated round-trip broker commission
+        ($32.20/lot round-trip) so the return value is true NET floating profit.
+        """
+        gross_profit = 0.0
+        swap = 0.0
+        total_volume = 0.0
         if not self.mock_mode and MT5_AVAILABLE:
             positions = mt5.positions_get(symbol=symbol) if symbol else mt5.positions_get()
             if positions:
                 for p in positions:
                     if magic is not None and p.magic != magic:
                         continue
-                    total += (p.profit + p.swap)
-        return round(total, 2)
+                    gross_profit += p.profit
+                    swap += p.swap
+                    total_volume += p.volume
+        
+        commission_drag = (total_volume * commission_per_lot_rt) if include_commission else 0.0
+        net_profit = gross_profit + swap - commission_drag
+        return round(net_profit, 2)
+
+    def get_basket_details(self, symbol=None, magic=None, commission_per_lot_rt=32.20):
+        """
+        Returns detailed basket metrics for open positions:
+          - count: number of open positions
+          - total_volume: sum of open lots
+          - gross_profit: gross floating price PnL
+          - swap: accumulated swap
+          - estimated_commission: total round-trip commission for all positions
+          - net_profit: gross_profit + swap - estimated_commission
+          - positions: list of raw position dicts
+        """
+        positions_list = []
+        gross_profit = 0.0
+        swap = 0.0
+        total_volume = 0.0
+        
+        if not self.mock_mode and MT5_AVAILABLE:
+            positions = mt5.positions_get(symbol=symbol) if symbol else mt5.positions_get()
+            if positions:
+                for p in positions:
+                    if magic is not None and p.magic != magic:
+                        continue
+                    positions_list.append(p._asdict())
+                    gross_profit += p.profit
+                    swap += p.swap
+                    total_volume += p.volume
+                    
+        commission_drag = round(total_volume * commission_per_lot_rt, 2)
+        net_profit = round(gross_profit + swap - commission_drag, 2)
+        
+        return {
+            "count": len(positions_list),
+            "total_volume": round(total_volume, 2),
+            "gross_profit": round(gross_profit, 2),
+            "swap": round(swap, 2),
+            "estimated_commission": commission_drag,
+            "net_profit": net_profit,
+            "positions": positions_list
+        }
 
 

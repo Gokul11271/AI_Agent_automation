@@ -1,8 +1,10 @@
 // Global Variables
 let ws;
 let equityChart;
-let equityData = [10000];
-let equityLabels = ['Start'];
+let equityData = [];
+let equityLabels = [];
+let lastBalance = null;
+let lastKnownBalance = 10000.0;  // updated from server
 
 // Initialize App
 document.addEventListener('DOMContentLoaded', () => {
@@ -98,7 +100,6 @@ function updateDashboard(data) {
         document.getElementById('toggle-system-btn').className = 'sys-btn';
     }
 
-    // Top metrics
     const balance = parseFloat(data.balance);
     const dailyPnl = parseFloat(data.daily_pnl);
     
@@ -107,17 +108,43 @@ function updateDashboard(data) {
     const pnlVal = document.getElementById('pnl-val');
     const pnlIcon = document.getElementById('pnl-icon');
     if (dailyPnl >= 0) {
-        pnlVal.innerText = `+$${dailyPnl.toFixed(2)} (+${(dailyPnl/10000*100).toFixed(2)}%)`;
+        const startBal = parseFloat(data.daily_start_balance) || balance;
+        const pct = startBal > 0 ? (dailyPnl / startBal * 100.0) : 0.0;
+        pnlVal.innerText = `+$${dailyPnl.toFixed(2)} (+${pct.toFixed(2)}%)`;
         pnlVal.className = 'stat-value green-text';
         pnlIcon.className = 'stat-icon green';
     } else {
-        pnlVal.innerText = `-$${Math.abs(dailyPnl).toFixed(2)} (-${(Math.abs(dailyPnl)/10000*100).toFixed(2)}%)`;
+        const startBal = parseFloat(data.daily_start_balance) || balance;
+        const pct = startBal > 0 ? (Math.abs(dailyPnl) / startBal * 100.0) : 0.0;
+        pnlVal.innerText = `-$${Math.abs(dailyPnl).toFixed(2)} (-${pct.toFixed(2)}%)`;
         pnlVal.className = 'stat-value red-text';
         pnlIcon.className = 'stat-icon red';
     }
 
     document.getElementById('losses-val').innerText = `${data.consecutive_losses} / 3`;
-    document.getElementById('dd-val').innerText = `${Math.max(0.0, (10000.0 - balance) / 10000.0 * 100.0).toFixed(2)}%`;
+
+    // Use server-provided daily_start_balance for accurate drawdown
+    const startBalance = parseFloat(data.daily_start_balance) || lastKnownBalance;
+    lastKnownBalance = parseFloat(data.balance) || lastKnownBalance;
+    const ddPct = Math.max(0.0, (startBalance - balance) / startBalance * 100.0);
+    document.getElementById('dd-val').innerText = `${ddPct.toFixed(2)}%`;
+
+    // Recovery target update
+    const recVal = document.getElementById('recovery-val');
+    if (recVal) {
+        const target = parseFloat(data.recovery_target || 0.0);
+        const baseline = parseFloat(data.baseline || 100000.0);
+        if (target > 0) {
+            recVal.innerText = `$${target.toFixed(2)} to $${baseline.toLocaleString('en-US', {maximumFractionDigits: 0})}`;
+            recVal.className = 'stat-value red-text';
+        } else {
+            recVal.innerText = `At Baseline ($${baseline.toLocaleString('en-US', {maximumFractionDigits: 0})})`;
+            recVal.className = 'stat-value green-text';
+        }
+    }
+
+    // PnL display using actual balance baseline
+    const pnlPct = startBalance > 0 ? (dailyPnl / startBalance * 100.0) : 0.0;
 
     // Regime and session
     document.getElementById('session-val').innerText = data.session || 'NY_OVERLAP';
@@ -165,16 +192,14 @@ function updateDashboard(data) {
         squeeze.style.color = spec.is_consolidating ? '#00e5ff' : '#8c9099';
     }
 
-    // Dynamic equity curve updates
-    if (equityData[equityData.length - 1] !== balance) {
-        equityData.push(balance);
-        equityLabels.push(new Date().toLocaleTimeString());
-        if (equityData.length > 30) {
-            equityData.shift();
-            equityLabels.shift();
-        }
-        equityChart.update();
+    // Dynamic equity curve updates — push on every WS message so chart moves live
+    equityData.push(balance);
+    equityLabels.push(new Date().toLocaleTimeString());
+    if (equityData.length > 60) {
+        equityData.shift();
+        equityLabels.shift();
     }
+    equityChart.update();
 }
 
 // Setup execution triggers

@@ -1,8 +1,8 @@
 symbols:
-  - "EURUSD"
-  - "GBPUSD"
-  - "XAUUSD"
-  - "NAS100"
+  - "EURUSD.r"
+  - "GBPUSD.r"
+  - "XAUUSD_"
+  - "US100"
 
 timeframes:
   regime: "H1"

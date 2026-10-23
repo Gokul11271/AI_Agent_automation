@@ -88,7 +88,7 @@ def test_demo_account():
     bus.subscribe(EventType.ORDER_STATUS, lambda e: captured_orders.append(e.payload))
 
     # Fetch live rates for EURUSD
-    symbol = "EURUSD"
+    symbol = "EURUSD.r"
     tick = client.get_tick(symbol)
     rates = client.copy_rates(symbol, mt5.TIMEFRAME_M1, 0, 100)
     
@@ -132,12 +132,12 @@ def test_demo_account():
     # 5. Live Order Placement & Execution Test
     print(f"\n--- Testing Live Demo Order Placement ---")
     test_trade_intent = {
-        "symbol": "EURUSD",
+        "symbol": symbol,
         "action": "BUY",
         "volume": 0.01,
         "price": float(tick.ask),
         "sl": round(float(tick.ask) - 0.0030, 5), # 30 pips SL
-        "tp": round(float(tick.ask) + 0.0030, 5), # 30 pips TP
+        "tp": round(float(tick.ask) + 0.0050, 5), # 50 pips TP (RR = 1.67 >= 1.20)
         "spread": float(tick.ask - tick.bid),
         "atr": 0.0005,
         "is_manual": True,

@@ -12,6 +12,9 @@ import time
 from core.event_bus import Event, EventType
 from core.state import MarketRegime
 
+# Optional MT5 client reference for periodic balance refresh
+mt5_client_ref = None
+
 app = FastAPI()
 
 # Shared references
@@ -20,6 +23,7 @@ state_store_ref = None
 db_path_ref = "data/trading_system.db"
 system_active = True
 active_sockets = []
+_last_balance_refresh = 0.0
 
 class TradeRequest(BaseModel):
     symbol: str
@@ -148,8 +152,26 @@ async def websocket_endpoint(websocket: WebSocket):
     except WebSocketDisconnect:
         active_sockets.remove(websocket)
 
+def _refresh_balance_from_mt5():
+    """Periodically pull the latest account balance from MT5 to keep state_store in sync."""
+    global mt5_client_ref, state_store_ref, _last_balance_refresh
+    now = time.time()
+    if mt5_client_ref and state_store_ref and (now - _last_balance_refresh) > 5.0:
+        try:
+            if not getattr(mt5_client_ref, 'mock_mode', True):
+                acc = mt5_client_ref.get_account_info()
+                if acc and 'balance' in acc:
+                    state_store_ref.balance = float(acc['balance'])
+                    _last_balance_refresh = now
+        except Exception:
+            pass
+
 def get_system_state_snapshot():
     global state_store_ref, system_active
+
+    # Periodically refresh live balance from MT5
+    _refresh_balance_from_mt5()
+
     if not state_store_ref:
         return {
             "status": "DISCONNECTED",
@@ -158,18 +180,56 @@ def get_system_state_snapshot():
             "balance": 10000.0,
             "daily_pnl": 0.0,
             "consecutive_losses": 0,
+            "session": "--",
             "symbols": {}
         }
-        
+
+    balance = getattr(state_store_ref, 'balance', 10000.0)
+    daily_start = getattr(state_store_ref, 'daily_start_balance', balance) or balance
+
+    # Determine current session from most recently updated symbol state
+    session = "--"
+    regime = state_store_ref.active_regime
+    if state_store_ref.market_states:
+        # Pick the most recently updated symbol's session
+        latest_state = max(state_store_ref.market_states.values(), key=lambda s: s.timestamp)
+        session = latest_state.session
+        # Always use the most recent symbol's regime for display
+        regime = latest_state.regime
+        state_store_ref.active_regime = regime
+
+    # Recovery baseline and target calculation
+    baseline = 100000.0
+    try:
+        if os.path.exists(db_path_ref):
+            conn = sqlite3.connect(db_path_ref)
+            cur = conn.cursor()
+            cur.execute("SELECT baseline FROM recovery_baseline WHERE id = 1")
+            row = cur.fetchone()
+            if row:
+                baseline = float(row[0])
+            conn.close()
+    except Exception:
+        pass
+
+    recovery_target = max(0.0, baseline - balance)
+    recovery_progress = min(100.0, (balance / baseline) * 100.0) if baseline > 0 else 100.0
+
     snapshot = {
         "status": "RUNNING" if system_active else "PAUSED",
-        "active_regime": state_store_ref.active_regime.name if state_store_ref.active_regime else "SIDEWAYS",
-        "balance": getattr(state_store_ref, 'balance', 10000.0),
+        "active_regime": regime.name if regime else "SIDEWAYS",
+        "balance": balance,
+        "daily_start_balance": daily_start,
         "daily_pnl": state_store_ref.daily_pnl,
         "consecutive_losses": state_store_ref.consecutive_losses,
+        "session": session,
+        "baseline": baseline,
+        "recovery_target": round(recovery_target, 2),
+        "recovery_progress_pct": round(recovery_progress, 2),
+        "commission_rate_rt": 32.20,
         "symbols": {}
     }
-    
+
     for symbol, state in state_store_ref.market_states.items():
         snapshot["symbols"][symbol] = {
             "price": state.current_price,
@@ -192,12 +252,13 @@ def get_system_state_snapshot():
 def run_server(host="127.0.0.1", port=5000):
     uvicorn.run(app, host=host, port=port, log_level="warning")
 
-def start_dashboard(event_bus, state_store, db_path, port=5000):
-    global event_bus_ref, state_store_ref, db_path_ref
+def start_dashboard(event_bus, state_store, db_path, port=5000, mt5_client=None):
+    global event_bus_ref, state_store_ref, db_path_ref, mt5_client_ref
     event_bus_ref = event_bus
     state_store_ref = state_store
     db_path_ref = db_path
-    
+    mt5_client_ref = mt5_client
+
     thread = threading.Thread(target=run_server, kwargs={"port": port}, daemon=True)
     thread.start()
     return thread

@@ -117,7 +117,7 @@ def main():
     feature_agent = FeatureAgent(event_bus)
     regime_agent = RegimeAgent(event_bus, state_store)
     strategy_agent = StrategyAgent(event_bus, state_store, strategies)
-    risk_agent = RiskAgent(event_bus, risk_config, state_store)
+    risk_agent = RiskAgent(event_bus, risk_config, state_store, mt5_client=mt5_client)
     execution_agent = ExecutionAgent(event_bus, mt5_client, state_store, magic_number=magic_number, deviation=deviation)
     audit_agent = AuditAgent(event_bus, pg_config=pg_config)
     alert_agent = AlertAgent(event_bus, credentials)
@@ -136,7 +136,7 @@ def main():
     # Start Dashboard
     try:
         from dashboard.app import start_dashboard
-        start_dashboard(event_bus, state_store, "data/trading_system.db", port=5000)
+        start_dashboard(event_bus, state_store, "data/trading_system.db", port=5000, mt5_client=mt5_client)
         logger.info("Web Dashboard daemon started on port 5000")
     except Exception as e:
         logger.error(f"Failed to start web dashboard: {e}")

@@ -4,6 +4,7 @@ import time
 from agents.base_agent import BaseAgent
 from core.event_bus import EventBus, Event, EventType
 from core.state import StateStore, MarketRegime
+from core.recovery_manager import RecoveryManager
 
 logger = logging.getLogger("mt5_agent_system.risk_agent")
 
@@ -19,12 +20,24 @@ class RiskAgent(BaseAgent):
         self.risk_config = risk_config
         self.state_store = state_store
         self.mt5_client = mt5_client
-        
+
         # Track cooldown event timestamps by symbol
         self.last_loss_time = {}
         self.last_vol_spike_time = {}
         self.last_regime_change_time = {}
-        
+
+        # Commission-aware recovery manager
+        # Uses the live account balance as the baseline on first run,
+        # then reads the persisted value from SQLite on subsequent starts.
+        initial_bal = getattr(state_store, 'balance', 100_000.0) or 100_000.0
+        commission_per_lot = float(risk_config.get('commission_per_lot_rt', 32.0))
+        min_rr_after_cost  = float(risk_config.get('min_rr_after_cost', 1.0))
+        self.recovery_mgr = RecoveryManager(
+            initial_balance=initial_bal,
+            commission_per_lot=commission_per_lot,
+            min_rr_after_cost=min_rr_after_cost,
+        )
+
         self.bus.subscribe(EventType.TRADE_INTENT, self.evaluate_intent)
         self.bus.subscribe(EventType.ORDER_EXECUTED, self.handle_order_executed)
         self.bus.subscribe(EventType.REGIME_CHANGE, self.handle_regime_change)
@@ -225,14 +238,12 @@ class RiskAgent(BaseAgent):
                 is_approved = False
                 reason = f"Broker specs unavailable for {symbol}"
             else:
-                if "NAS" in symbol or "US30" in symbol or "SPX" in symbol:
-                    point = 1.0
+                point = specs.get('point', 0.00001) if specs.get('point', 0) > 0 else 0.00001
+                if "NAS" in symbol or "US" in symbol or "SPX" in symbol or "UK" in symbol:
                     max_spread_limit = self.risk_config.get('max_index_spread_points', 250)
                 elif "JPY" in symbol or "XAU" in symbol or "GOLD" in symbol:
-                    point = 0.01
                     max_spread_limit = self.risk_config.get('max_gold_spread_points', 40)
                 else:
-                    point = 0.00001
                     max_spread_limit = self.risk_config.get('max_spread_points', 30)
 
                 spread_points = spread / point if point > 0 else spread
@@ -346,6 +357,42 @@ class RiskAgent(BaseAgent):
                     if same_direction_usd_pairs >= 2:
                         is_approved = False
                         reason = f"Correlated risk limit reached: {same_direction_usd_pairs} active USD-counter positions in direction {intent_direction}"
+
+        # --- CHECK 9: Cost-Aware Filter (commission + spread + slippage vs TP profit) ---
+        if is_approved:
+            specs = self._get_broker_symbol_specs(symbol)
+            final_volume = intent.get('volume', 0.0)
+            tick_size       = specs.get('tick_size', 0.00001)
+            tick_value      = specs.get('tick_value', 1.0)  # per 1.0 lot
+            sl_distance     = abs(price - sl)
+            tp_distance     = abs(price - tp)
+
+            # Compute gross monetary profit at TP and loss at SL using broker calc
+            gross_tp = self._calc_loss_amount(symbol, action, final_volume, price, tp, specs)
+            gross_sl = self._calc_loss_amount(symbol, action, final_volume, price, sl, specs)
+
+            cost_approved, cost_reason, cost_metrics = self.recovery_mgr.approve_trade_cost(
+                symbol=symbol,
+                volume_lots=final_volume,
+                gross_profit_at_tp=gross_tp,
+                gross_loss_at_sl=gross_sl,
+                spread_price=spread,
+                sl_distance_price=sl_distance,
+                tick_value_per_lot=tick_value,
+                tick_size=tick_size,
+                win_probability=float(self.risk_config.get('assumed_win_probability', 0.50)),
+            )
+            if not cost_approved:
+                is_approved = False
+                reason = cost_reason
+            else:
+                recovery_gap = self.recovery_mgr.recovery_target(self.state_store.balance)
+                logger.info(
+                    f"{cost_reason} | Recovery gap: ${recovery_gap:.2f} | "
+                    f"net_RR={cost_metrics.get('net_rr', 0):.2f} "
+                    f"E[net]=${cost_metrics.get('expected_net', 0):.2f} "
+                    f"est_cost=${cost_metrics.get('estimated_cost', 0):.2f}"
+                )
 
         # --- FINAL PUBLISH ---
         if is_approved:

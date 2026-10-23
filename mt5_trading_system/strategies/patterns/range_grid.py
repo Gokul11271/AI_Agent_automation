@@ -9,61 +9,68 @@ class RangeGridPattern(BaseStrategy):
     Derived from 'Dual Trigger Grid Strategy.py' and 'patten1.py' in python-Automation-Stock.
     Harvests profits from price oscillations inside a horizontal channel.
     """
-    def __init__(self, name="RangeGridPattern", default_gap=1.5, profit_target=5.0):
+    def __init__(self, name="RangeGridPattern", default_gap=2.0, profit_target=12.0):
         super().__init__(name)
         self.default_gap = default_gap
         self.profit_target = profit_target
         self.last_grid_time = {}
-        self.grid_levels = {} # symbol -> list of placed price levels
 
     def _get_symbol_gap(self, symbol: str, atr: float) -> float:
         """Determines the appropriate grid spacing based on instrument and volatility."""
         if "XAU" in symbol or "GOLD" in symbol:
-            return max(1.0, min(3.0, self.default_gap if self.default_gap else 1.5))
+            return max(1.5, min(3.5, self.default_gap if self.default_gap else 2.0))
         elif "NAS" in symbol or "US100" in symbol:
-            return max(5.0, 1.5 * atr if atr > 0 else 10.0)
+            return max(10.0, 2.0 * atr if atr > 0 else 15.0)
         else: # FX pairs (EURUSD, GBPUSD)
-            return max(0.0010, 1.0 * atr if atr > 0 else 0.0015)
+            return max(0.0012, 1.2 * atr if atr > 0 else 0.0018)
 
-    def analyze(self, market_state) -> dict | None:
+    def analyze(self, market_state, existing_positions=None) -> dict | None:
         symbol = market_state.symbol
         price = market_state.current_price
         atr = market_state.atr if market_state.atr > 0 else 0.0010
         adx = market_state.adx
 
-        # Enforce range condition: ADX < 25 (optimally < 20) or consolidating
-        if adx > 25 and not getattr(market_state, 'is_consolidating', False):
+        # Priority 1: Strict Trend Filter
+        # Enforce range condition: ADX must be <= 22 (strictly avoiding trending momentum).
+        # Do NOT blindly allow is_consolidating to override ADX > 22 (flag/pause inside trend).
+        if adx > 22.0:
             return None
+
+        # Check EMA trend alignment - reject range trades if 50 & 200 EMA show clear slope separation
+        ema50 = getattr(market_state, 'ema_50', price)
+        ema200 = getattr(market_state, 'ema_200', price)
+        if ema50 > 0 and ema200 > 0:
+            ema_spread_pct = abs(ema50 - ema200) / price
+            max_ema_spread = 0.006 if ("XAU" in symbol or "GOLD" in symbol) else 0.0025
+            if ema_spread_pct > max_ema_spread and not getattr(market_state, 'is_consolidating', False):
+                return None
 
         gap = self._get_symbol_gap(symbol, atr)
 
-        # Level exists check: avoid clustering orders within 0.5 * gap of existing positions
-        if symbol not in self.grid_levels:
-            self.grid_levels[symbol] = []
+        # Priority 1 & Defect 3: Live Position Spacing Check (Never rely on stale in-memory grid_levels)
+        if existing_positions:
+            for pos in existing_positions:
+                pos_price = float(pos.get('price_open') or pos.get('price') or 0.0)
+                if pos_price > 0 and abs(price - pos_price) < 0.75 * gap:
+                    return None # Too close to an active open position
 
-        # Keep grid levels list reasonable
-        self.grid_levels[symbol] = [p for p in self.grid_levels[symbol] if abs(price - p) < 5.0 * gap]
-
-        for existing_price in self.grid_levels[symbol]:
-            if abs(price - existing_price) < 0.6 * gap:
-                return None # Too close to existing grid tier
-
-        # Alternating side selection based on Bollinger Band position or oscillator
+        # Alternating side selection based on Bollinger Band position and RSI oscillator
         bb_middle = getattr(market_state, 'bb_middle', price)
         rsi = getattr(market_state, 'rsi', 50.0)
 
-        # If price is in lower half of range / oversold, initiate BUY; if upper half, initiate SELL
-        if price <= bb_middle or rsi < 50.0:
+        # Disciplined entry: BUY only in lower channel with oversold RSI; SELL only in upper channel with overbought RSI
+        if price <= bb_middle and rsi < 48.0:
             action = "BUY"
             sl = price - max(0.0001, 1.5 * gap)
-            tp = price + max(0.0002, 2.25 * gap) # Minimum 1.5:1 R:R ratio
-        else:
+            tp = price + max(0.0002, 2.5 * gap) # 1.67:1 Reward-to-Risk ratio
+        elif price >= bb_middle and rsi > 52.0:
             action = "SELL"
             sl = price + max(0.0001, 1.5 * gap)
-            tp = price - max(0.0002, 2.25 * gap) # Minimum 1.5:1 R:R ratio
+            tp = price - max(0.0002, 2.5 * gap) # 1.67:1 Reward-to-Risk ratio
+        else:
+            return None # Neutral zone; wait for channel extremes
 
-        self.grid_levels[symbol].append(price)
-        logger.info(f"[{symbol}] RANGE GRID TRIGGER: {action} @ {price:.5f} (Gap: {gap:.4f}, ATR: {atr:.5f}, ADX: {adx:.1f})")
+        logger.info(f"[{symbol}] RANGE GRID TRIGGER: {action} @ {price:.5f} (Gap: {gap:.4f}, ATR: {atr:.5f}, ADX: {adx:.1f}, RSI: {rsi:.1f})")
 
         return {
             "symbol": symbol,

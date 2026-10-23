@@ -13,3 +13,9 @@ max_consecutive_losses: 3
 max_portfolio_risk_pct: 5.0
 max_basket_downside_risk_dollars: 500.0 # Basket max loss limit
 include_floating_in_daily_loss: true
+
+# Cost-Aware Risk Filter & Recovery Configuration
+commission_per_lot_rt: 32.20     # Broker round-trip commission in USD/lot (~$5.15/0.16 lot, ~$10.62/0.33 lot)
+min_rr_after_cost: 1.0           # Net Reward:Risk after commission, spread, and slippage must be >= 1.0
+assumed_win_probability: 0.50    # Win probability used for E[net] > 0 calculation
+slippage_pct_of_sl: 0.05         # Conservative 5% SL slippage buffer
