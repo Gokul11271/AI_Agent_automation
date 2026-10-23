@@ -25,6 +25,10 @@ class RiskAgent(BaseAgent):
         self.last_loss_time = {}
         self.last_vol_spike_time = {}
         self.last_regime_change_time = {}
+        # Per-symbol signal-reject cooldown: prevents identical setups from
+        # flooding logs every tick when CostFilter / RR always fails (e.g. market closed gaps)
+        self._last_signal_reject: dict = {}   # symbol -> (epoch_time, reason_key)
+        self._signal_reject_cooldown = float(risk_config.get('signal_reject_cooldown_sec', 60.0))
 
         # Commission-aware recovery manager
         # Uses the live account balance as the baseline on first run,
@@ -396,11 +400,28 @@ class RiskAgent(BaseAgent):
 
         # --- FINAL PUBLISH ---
         if is_approved:
+            # Clear any stale reject cooldown when a signal finally passes
+            self._last_signal_reject.pop(symbol, None)
             logger.info(f"Trade Intent APPROVED: {intent}")
             self.bus.publish(Event(EventType.ORDER_APPROVED, intent))
         else:
-            logger.warning(f"Trade Intent REJECTED: {reason} | Intent: {intent}")
-            self.bus.publish(Event(EventType.ORDER_REJECTED, {"intent": intent, "reason": reason}))
+            now = time.time()
+            # Determine a short stable key for the rejection reason (first ~40 chars)
+            reason_key = reason[:40]
+            last_reject_time, last_reason_key = self._last_signal_reject.get(symbol, (0, ""))
+
+            if reason_key == last_reason_key and (now - last_reject_time) < self._signal_reject_cooldown:
+                # Same rejection cause, same symbol, within cooldown — suppress logspam
+                logger.debug(
+                    f"[{symbol}] Suppressing duplicate rejection ({reason_key!r}) "
+                    f"— {int(self._signal_reject_cooldown - (now - last_reject_time))}s remaining in cooldown."
+                )
+            else:
+                # New rejection cause or cooldown expired — log and record
+                self._last_signal_reject[symbol] = (now, reason_key)
+                logger.warning(f"Trade Intent REJECTED: {reason} | Intent: {intent}")
+                self.bus.publish(Event(EventType.ORDER_REJECTED, {"intent": intent, "reason": reason}))
+
 
     def handle_order_executed(self, event: Event):
         p = event.payload

@@ -13,6 +13,10 @@ try:
 except ImportError:
     MT5_AVAILABLE = False
 
+# MT5 retcode for market closed
+_RETCODE_MARKET_CLOSED = 10018
+_MARKET_CLOSED_COOLDOWN_SEC = 300  # 5 minutes
+
 class ExecutionAgent(BaseAgent):
     def __init__(self, event_bus: EventBus, mt5_client, state_store, magic_number=123456, deviation=10):
         super().__init__("ExecutionAgent", event_bus)
@@ -21,6 +25,8 @@ class ExecutionAgent(BaseAgent):
         self.magic_number = magic_number
         self.deviation = deviation
         self.thread = None
+        # Per-symbol market-closed backoff: symbol -> epoch time when cooldown expires
+        self._market_closed_until: dict = {}
         
         self.bus.subscribe(EventType.ORDER_APPROVED, self.execute_order)
 
@@ -116,6 +122,17 @@ class ExecutionAgent(BaseAgent):
         else:
             # Live MT5 Broker Execution
             try:
+                # --- Pre-flight: Market Closed Cooldown Check ---
+                now = time.time()
+                closed_until = self._market_closed_until.get(symbol, 0)
+                if now < closed_until:
+                    remaining = int(closed_until - now)
+                    logger.debug(
+                        f"[{symbol}] Skipping order — market closed cooldown active "
+                        f"({remaining}s remaining). Order dropped silently."
+                    )
+                    return
+
                 symbol_info = self.mt5.get_symbol_info(symbol)
                 if not symbol_info:
                     logger.error(f"[{symbol}] Failed to get symbol info for live execution.")
@@ -126,6 +143,16 @@ class ExecutionAgent(BaseAgent):
                         "reason": "Symbol not found in MT5",
                         "timestamp": time.time()
                     }))
+                    return
+
+                # --- Pre-flight: Check symbol trade mode (4 = full access, 2 = close-only, 0 = disabled) ---
+                trade_mode = getattr(symbol_info, 'trade_mode', -1)
+                if trade_mode not in (4, 2):  # 4=SYMBOL_TRADE_MODE_FULL, 2=SYMBOL_TRADE_MODE_CLOSEONLY
+                    logger.warning(
+                        f"[{symbol}] Market is NOT tradeable right now "
+                        f"(trade_mode={trade_mode}). Setting {_MARKET_CLOSED_COOLDOWN_SEC}s cooldown."
+                    )
+                    self._market_closed_until[symbol] = now + _MARKET_CLOSED_COOLDOWN_SEC
                     return
 
                 digits = symbol_info.digits
@@ -223,20 +250,31 @@ class ExecutionAgent(BaseAgent):
                 else:
                     err_msg = result.comment if result else f"MT5 error {mt5.last_error()}"
                     retcode = result.retcode if result else -1
-                    logger.error(f"[{symbol}] LIVE MT5 ORDER REJECTED! Retcode: {retcode} | Message: {err_msg}")
-                    self.bus.publish(Event(EventType.ORDER_STATUS, {
-                        "client_order_id": client_order_id,
-                        "symbol": symbol,
-                        "status": "REJECTED",
-                        "reason": f"MT5 Retcode {retcode}: {err_msg}",
-                        "timestamp": time.time()
-                    }))
-                    self.bus.publish(Event(EventType.ORDER_FAILED, {
-                        "client_order_id": client_order_id,
-                        "symbol": symbol,
-                        "retcode": retcode,
-                        "comment": err_msg
-                    }))
+
+                    if retcode == _RETCODE_MARKET_CLOSED:
+                        # Suppress repeated logspam — set a backoff and warn once
+                        self._market_closed_until[symbol] = time.time() + _MARKET_CLOSED_COOLDOWN_SEC
+                        logger.warning(
+                            f"[{symbol}] Market closed (Retcode 10018). "
+                            f"Suppressing further orders for {_MARKET_CLOSED_COOLDOWN_SEC}s "
+                            f"(until ~{time.strftime('%H:%M:%S', time.localtime(self._market_closed_until[symbol]))}). "
+                            f"No positions opened."
+                        )
+                    else:
+                        logger.error(f"[{symbol}] LIVE MT5 ORDER REJECTED! Retcode: {retcode} | Message: {err_msg}")
+                        self.bus.publish(Event(EventType.ORDER_STATUS, {
+                            "client_order_id": client_order_id,
+                            "symbol": symbol,
+                            "status": "REJECTED",
+                            "reason": f"MT5 Retcode {retcode}: {err_msg}",
+                            "timestamp": time.time()
+                        }))
+                        self.bus.publish(Event(EventType.ORDER_FAILED, {
+                            "client_order_id": client_order_id,
+                            "symbol": symbol,
+                            "retcode": retcode,
+                            "comment": err_msg
+                        }))
             except Exception as e:
                 logger.error(f"[{symbol}] Unexpected exception in live order execution: {e}", exc_info=True)
                 self.bus.publish(Event(EventType.ORDER_STATUS, {

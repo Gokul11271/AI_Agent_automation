@@ -27,3 +27,11 @@ min_rr_after_cost: 1.0           # Net Reward:Risk after commission, spread, and
 assumed_win_probability: 0.50    # Win probability used for E[net] > 0 calculation
 slippage_pct_of_sl: 0.05         # Conservative 5% SL slippage buffer
 
+# Noise / Spam Suppression
+# Seconds between repeated WARNING logs for the same rejection reason on the same symbol.
+# Prevents logspam when cost-filter or RR check blocks every tick (e.g. thin sessions).
+signal_reject_cooldown_sec: 60
+
+# Seconds ExecutionAgent blocks a symbol after Retcode 10018 (Market closed).
+# Orders for that symbol are silently dropped until the cooldown expires.
+market_closed_cooldown_sec: 300
