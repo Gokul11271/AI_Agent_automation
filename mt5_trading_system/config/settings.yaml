@@ -15,18 +15,18 @@ trade_deviation: 10  # slippage points
 # Adaptive Multi-Pattern Controller Configuration
 # ============================================================
 adaptive_patterns:
-  # Pattern 1: Range Grid (Dual-Side) — ADX < 20, sideways
+  # Pattern 1: Range Grid (Dual-Side) — ADX <= 22, sideways
   range:
     default_gap: 2.0       # Base gap ($) for XAUUSD
-    profit_target: 5.0     # Basket profit target ($)
-  # Pattern 2: Trend Grid (One-Way) — ADX > 25, strong momentum
+    profit_target: 12.0    # Net basket profit target ($ after round-trip commission)
+  # Pattern 2: Trend Grid (One-Way) — ADX > 22, strong momentum
   trend:
     default_gap: 3.0
-    profit_target: 10.0
+    profit_target: 20.0    # Net basket profit target ($ after round-trip commission)
   # Pattern 3: Volatility Defensive (Wide-Gap) — ATR spike >= 1.5x
   volatility:
     wide_gap: 6.0
-    profit_target: 15.0
+    profit_target: 25.0    # Net basket profit target ($ after round-trip commission)
 
 # Per-symbol overrides (optional)
 symbol_config:

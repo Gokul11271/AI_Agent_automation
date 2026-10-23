@@ -319,9 +319,11 @@ class ExecutionAgent(BaseAgent):
                     for cid, pos in list(self.state_store.open_positions.items()):
                         ticket = pos.get('ticket')
                         if ticket and ticket in mt5_ticket_map:
-                            # Position is still active in MT5 terminal -> update floating profit
                             mt5_pos = mt5_ticket_map[ticket]
-                            pos['pnl'] = float(mt5_pos.get('profit', 0.0))
+                            vol = float(mt5_pos.get('volume', 0.0))
+                            # Net floating pnl = gross profit + swap - round-trip commission
+                            comm_est = vol * 32.20
+                            pos['pnl'] = round(float(mt5_pos.get('profit', 0.0)) + float(mt5_pos.get('swap', 0.0)) - comm_est, 2)
                         elif ticket:
                             # Position was closed in MT5 (hit SL, TP, or closed by broker)
                             if not hasattr(self, '_processed_closed_tickets'):
@@ -331,15 +333,12 @@ class ExecutionAgent(BaseAgent):
                             pnl = pos.get('pnl', 0.0)
                             close_price = pos.get('price', 0.0)
                             if deals:
+                                # Sum all deals (entry + exit) to ensure all commissions and swaps are fully captured
+                                pnl = round(sum(d.profit + d.swap + d.commission for d in deals), 2)
                                 out_deals = [d for d in deals if d.entry == mt5.DEAL_ENTRY_OUT]
-                                if out_deals:
-                                    pnl = sum(d.profit + d.swap + d.commission for d in out_deals)
-                                    close_price = out_deals[-1].price
-                                else:
-                                    pnl = sum(d.profit + d.swap + d.commission for d in deals)
-                                    close_price = deals[-1].price
+                                close_price = out_deals[-1].price if out_deals else deals[-1].price
                             
-                            logger.info(f"[{pos['symbol']}] Live MT5 Position {ticket} CLOSED. Final PnL: ${pnl:.2f} at {close_price}")
+                            logger.info(f"[{pos['symbol']}] Live MT5 Position {ticket} CLOSED. Final Net PnL: ${pnl:.2f} at {close_price}")
                             
                             self.bus.publish(Event(EventType.ORDER_STATUS, {
                                 "client_order_id": cid,

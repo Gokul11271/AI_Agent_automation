@@ -9,11 +9,10 @@ class VolatilityDefensivePattern(BaseStrategy):
     Derived from 'volumn_inner-outer.py' and '2.0 volumn inner-outer.py' in python-Automation-Stock.
     Expands grid spacing and caps lot sizes to protect margin against sudden slippage and wicks.
     """
-    def __init__(self, name="VolatilityDefensivePattern", wide_gap=6.0, profit_target=15.0):
+    def __init__(self, name="VolatilityDefensivePattern", wide_gap=6.0, profit_target=25.0):
         super().__init__(name)
         self.wide_gap = wide_gap
         self.profit_target = profit_target
-        self.grid_levels = {}
 
     def _get_symbol_gap(self, symbol: str, atr: float) -> float:
         if "XAU" in symbol or "GOLD" in symbol:
@@ -23,7 +22,7 @@ class VolatilityDefensivePattern(BaseStrategy):
         else: # FX pairs
             return max(0.0035, 2.5 * atr if atr > 0 else 0.0040)
 
-    def analyze(self, market_state) -> dict | None:
+    def analyze(self, market_state, existing_positions=None) -> dict | None:
         symbol = market_state.symbol
         price = market_state.current_price
         atr = market_state.atr if market_state.atr > 0 else 0.0010
@@ -31,14 +30,12 @@ class VolatilityDefensivePattern(BaseStrategy):
 
         gap = self._get_symbol_gap(symbol, atr)
 
-        if symbol not in self.grid_levels:
-            self.grid_levels[symbol] = []
-
-        self.grid_levels[symbol] = [p for p in self.grid_levels[symbol] if abs(price - p) < 8.0 * gap]
-
-        for existing_price in self.grid_levels[symbol]:
-            if abs(price - existing_price) < 0.85 * gap:
-                return None # Strictly enforce wide spacing
+        # Priority 1 & Defect 3: Live Position Spacing Check
+        if existing_positions:
+            for pos in existing_positions:
+                pos_price = float(pos.get('price_open') or pos.get('price') or 0.0)
+                if pos_price > 0 and abs(price - pos_price) < 0.85 * gap:
+                    return None # Strictly enforce wide spacing
 
         # Enter in mean-reversion mode towards middle Bollinger Band only when price is extended
         bb_upper = getattr(market_state, 'bb_upper', price + gap)
@@ -46,16 +43,15 @@ class VolatilityDefensivePattern(BaseStrategy):
 
         if price <= bb_lower:
             action = "BUY"
-            sl = price - max(0.0001, 3.0 * gap)
-            tp = price + max(0.0002, 2.0 * gap)
+            sl = price - max(0.0001, 2.0 * gap)
+            tp = price + max(0.0002, 3.0 * gap) # Positive 1.5:1 RR
         elif price >= bb_upper:
             action = "SELL"
-            sl = price + max(0.0001, 3.0 * gap)
-            tp = price - max(0.0002, 2.0 * gap)
+            sl = price + max(0.0001, 2.0 * gap)
+            tp = price - max(0.0002, 3.0 * gap) # Positive 1.5:1 RR
         else:
             return None # Wait for outer extreme touches in high-volatility
 
-        self.grid_levels[symbol].append(price)
         logger.info(f"[{symbol}] [HIGH VOL] DEFENSIVE ENTRY: {action} @ {price:.5f} | Wide Gap: {gap:.4f} | ATR: {atr:.5f}")
 
         return {

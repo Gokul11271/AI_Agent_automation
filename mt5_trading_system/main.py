@@ -103,7 +103,13 @@ def main():
 
     # Initialize Adaptive Multi-Pattern Controller
     # Single controller routes to RANGE/TREND/VOLATILITY patterns based on regime
-    adaptive_controller = AdaptivePatternController(mt5_client=mt5_client, event_bus=event_bus)
+    adaptive_controller = AdaptivePatternController(
+        mt5_client=mt5_client,
+        event_bus=event_bus,
+        magic_number=magic_number,
+        risk_config=risk_config,
+        settings=settings
+    )
     strategies = {
         MarketRegime.UPTREND: adaptive_controller,
         MarketRegime.DOWNTREND: adaptive_controller,

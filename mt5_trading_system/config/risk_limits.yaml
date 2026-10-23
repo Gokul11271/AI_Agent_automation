@@ -11,11 +11,19 @@ max_slippage_points: 5
 cooldown_minutes_after_loss: 15
 max_consecutive_losses: 3
 max_portfolio_risk_pct: 5.0
-max_basket_downside_risk_dollars: 500.0 # Basket max loss limit
 include_floating_in_daily_loss: true
 
+# Basket Risk & Exposure Controls
+max_basket_positions: 2                # Priority 1: Strict ceiling of max 2 open positions per symbol
+max_adverse_basket_drawdown: 15.0      # Priority 1: Freeze grid expansion if basket net loss exceeds $15
+max_basket_downside_risk_dollars: 60.0 # Priority 3: Replaces static $200 stop with calibrated $60 limit
+max_basket_risk_pct: 0.5               # Priority 3: Dynamic stop capped at 0.5% equity
+basket_break_even_trigger_dollars: 8.0 # Priority 4: Arm break-even once net profit hits +$8.00
+basket_break_even_lock_dollars: 1.0    # Priority 4: Lock in guaranteed +$1.00 net gain upon exit
+
 # Cost-Aware Risk Filter & Recovery Configuration
-commission_per_lot_rt: 32.20     # Broker round-trip commission in USD/lot (~$5.15/0.16 lot, ~$10.62/0.33 lot)
+commission_per_lot_rt: 32.20     # Priority 2: Broker round-trip commission in USD/lot (~$5.15/0.16 lot, ~$10.62/0.33 lot)
 min_rr_after_cost: 1.0           # Net Reward:Risk after commission, spread, and slippage must be >= 1.0
 assumed_win_probability: 0.50    # Win probability used for E[net] > 0 calculation
 slippage_pct_of_sl: 0.05         # Conservative 5% SL slippage buffer
+
