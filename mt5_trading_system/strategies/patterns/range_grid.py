@@ -19,9 +19,17 @@ class RangeGridPattern(BaseStrategy):
         """Determines the appropriate grid spacing based on instrument and volatility."""
         if "XAU" in symbol or "GOLD" in symbol:
             return max(1.5, min(3.5, self.default_gap if self.default_gap else 2.0))
+        elif "XAG" in symbol or "SILVER" in symbol:
+            return max(0.15, min(0.50, 1.5 * atr if atr > 0 else 0.25))
+        elif "BTC" in symbol:
+            return max(150.0, 1.5 * atr if atr > 0 else 250.0)
+        elif "XTI" in symbol or "OIL" in symbol:
+            return max(0.50, 1.5 * atr if atr > 0 else 0.80)
+        elif "JPY" in symbol:
+            return max(0.12, 1.2 * atr if atr > 0 else 0.18)
         elif "NAS" in symbol or "US100" in symbol:
             return max(10.0, 2.0 * atr if atr > 0 else 15.0)
-        else: # FX pairs (EURUSD, GBPUSD)
+        else: # FX pairs (EURUSD, GBPUSD, AUDUSD, NZDUSD, etc.)
             return max(0.0012, 1.2 * atr if atr > 0 else 0.0018)
 
     def analyze(self, market_state, existing_positions=None) -> dict | None:

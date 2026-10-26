@@ -119,7 +119,8 @@ def main():
     }
 
     # Initialize Agents
-    data_agent = DataAgent(event_bus, mt5_client, symbols)
+    exec_tf = settings.get("timeframes", {}).get("execution", "M5")
+    data_agent = DataAgent(event_bus, mt5_client, symbols, timeframe_str=exec_tf)
     feature_agent = FeatureAgent(event_bus)
     regime_agent = RegimeAgent(event_bus, state_store)
     strategy_agent = StrategyAgent(event_bus, state_store, strategies)

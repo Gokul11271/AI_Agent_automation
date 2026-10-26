@@ -17,6 +17,14 @@ class TrendGridPattern(BaseStrategy):
     def _get_symbol_gap(self, symbol: str, atr: float) -> float:
         if "XAU" in symbol or "GOLD" in symbol:
             return max(2.5, min(5.0, self.default_gap if self.default_gap else 3.0))
+        elif "XAG" in symbol or "SILVER" in symbol:
+            return max(0.25, min(0.80, 2.0 * atr if atr > 0 else 0.40))
+        elif "BTC" in symbol:
+            return max(250.0, 2.0 * atr if atr > 0 else 400.0)
+        elif "XTI" in symbol or "OIL" in symbol:
+            return max(0.80, 2.0 * atr if atr > 0 else 1.20)
+        elif "JPY" in symbol:
+            return max(0.20, 1.8 * atr if atr > 0 else 0.28)
         elif "NAS" in symbol or "US100" in symbol:
             return max(15.0, 2.5 * atr if atr > 0 else 20.0)
         else: # FX pairs

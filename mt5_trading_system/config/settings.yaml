@@ -1,8 +1,23 @@
 symbols:
+  # Forex Majors Raw (Ultra-low spread & deep liquidity)
   - "EURUSD.r"
   - "GBPUSD.r"
-  - "XAUUSD_"
-  - "US100"
+  - "USDJPY.r"
+  - "AUDUSD.r"
+  - "USDCAD.r"
+  - "USDCHF.r"
+  - "NZDUSD.r"
+  # Forex High-Volatility Crosses Raw
+  - "EURJPY.r"
+  - "GBPJPY.r"
+  - "EURGBP.r"
+  # Commodities & Metals
+  - "XAUUSD_"     # Spot Gold
+  - "XAGUSD_"     # Spot Silver
+  - "XTI_"        # WTI Crude Oil
+  # Crypto (24/7 weekend trading when active)
+  - "BTCUSD_"     # Bitcoin vs USD
+
 
 timeframes:
   regime: "H1"

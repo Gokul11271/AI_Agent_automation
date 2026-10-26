@@ -17,6 +17,14 @@ class VolatilityDefensivePattern(BaseStrategy):
     def _get_symbol_gap(self, symbol: str, atr: float) -> float:
         if "XAU" in symbol or "GOLD" in symbol:
             return max(5.0, min(12.0, self.wide_gap if self.wide_gap else 6.0))
+        elif "XAG" in symbol or "SILVER" in symbol:
+            return max(0.50, min(1.50, 3.0 * atr if atr > 0 else 0.80))
+        elif "BTC" in symbol:
+            return max(500.0, 3.0 * atr if atr > 0 else 800.0)
+        elif "XTI" in symbol or "OIL" in symbol:
+            return max(1.50, 3.0 * atr if atr > 0 else 2.50)
+        elif "JPY" in symbol:
+            return max(0.35, 2.5 * atr if atr > 0 else 0.45)
         elif "NAS" in symbol or "US100" in symbol:
             return max(30.0, 3.5 * atr if atr > 0 else 40.0)
         else: # FX pairs
