@@ -13,11 +13,13 @@ from core.event_bus import EventBus, Event, EventType
 logger = logging.getLogger("mt5_agent_system.supervisor")
 
 class SupervisorAgent:
-    def __init__(self, event_bus: EventBus):
+    def __init__(self, event_bus: EventBus, db_path: str = "data/trading_system.db"):
         self.bus = event_bus
+        self.db_path = db_path
         self.agents = []
         self.is_running = False
         self.lags = []
+        self.killed = False
         
         self.bus.subscribe(EventType.EMERGENCY_KILL, self.handle_kill_switch)
         self.bus.subscribe(EventType.FEATURES, self.track_event_lag)
@@ -45,54 +47,64 @@ class SupervisorAgent:
         logger.info("Supervisor Watchdog thread started.")
 
     def stop_all(self):
+        if getattr(self, "_stopped", False):
+            return
+        self._stopped = True
         logger.info("Supervisor stopping all agents...")
         self.is_running = False
         self.bus.publish(Event(EventType.SYSTEM_STOP, None))
         for agent in self.agents:
             agent.stop()
 
+    # Only agents that run their own thread can freeze on their own. Event-driven agents
+    # (features, regime, strategy, risk, audit, alerts) run on the DataAgent's thread and are
+    # idle whenever no market data flows (disconnect, weekend) - that is not a fault.
+    STUCK_AFTER_SEC = {"DataAgent": 120.0, "ExecutionAgent": 90.0}
+    SLEEP_GAP_SEC = 30.0          # watchdog loop gap that means the PC was asleep / suspended
+    HEALTH_LOG_EVERY_SEC = 60.0
+
     def _watchdog_loop(self):
-        time.sleep(5.0) # Grace period at start
+        time.sleep(5.0)  # grace period at start
+        last_loop = time.time()
+        last_health_log = 0.0
         while self.is_running:
             try:
                 now = time.time()
-                data_agent = next((a for a in self.agents if a.name == "DataAgent"), None)
-                data_agent_healthy = False
-                
-                if data_agent:
-                    data_lag = now - data_agent.last_heartbeat
-                    if data_lag < 10.0:
-                        data_agent_healthy = True
-                    else:
-                        logger.warning(f"[WATCHDOG] DataAgent heartbeat lag: {data_lag:.1f}s")
-                
+                gap = now - last_loop
+                last_loop = now
+                if gap > self.SLEEP_GAP_SEC:
+                    # The whole process was paused (laptop sleep / lid closed). Give threads time to resume.
+                    logger.warning(f"[WATCHDOG] Process was suspended for {gap:.0f}s (PC sleep?). "
+                                   f"Resuming checks after a grace period.")
+                    time.sleep(self.STUCK_AFTER_SEC["ExecutionAgent"] / 3)
+                    last_loop = time.time()
+                    continue
+
                 for agent in self.agents:
-                    if agent.name == "DataAgent":
+                    limit = self.STUCK_AFTER_SEC.get(agent.name)
+                    if limit is None:
                         continue
                     lag = now - agent.last_heartbeat
-                    if lag > 45.0:
-                        if data_agent_healthy:
-                            logger.critical(f"[WATCHDOG] Agent {agent.name} is frozen/stuck! Lag: {lag:.1f}s. Triggering Emergency Kill...")
-                            self.bus.publish(Event(EventType.EMERGENCY_KILL, f"Stuck agent: {agent.name}"))
-                        else:
-                            logger.warning(f"[WATCHDOG] Agent {agent.name} heartbeat lag: {lag:.1f}s (DataAgent also stagnant).")
-                
-                # Log RAM growth, SQLite growth and Event Lag metrics
-                db_path = "data/trading_system.db"
-                db_size_kb = os.path.getsize(db_path) / 1024.0 if os.path.exists(db_path) else 0.0
-                
-                ram_mb = 0.0
-                if PSUTIL_AVAILABLE:
-                    try:
-                        process = psutil.Process(os.getpid())
-                        ram_mb = process.memory_info().rss / (1024.0 * 1024.0)
-                    except Exception:
-                        pass
-                
-                avg_lag = sum(self.lags) / len(self.lags) if self.lags else 0.0
-                max_lag = max(self.lags) if self.lags else 0.0
-                
-                logger.info(f"[HEALTH MONITOR] RAM: {ram_mb:.1f}MB | DB Size: {db_size_kb:.1f}KB | Event Lag Avg: {avg_lag*1000.0:.2f}ms | Max: {max_lag*1000.0:.2f}ms")
+                    if lag > limit:
+                        logger.critical(f"[WATCHDOG] {agent.name} thread frozen for {lag:.0f}s. "
+                                        f"Emergency stop (the runner restarts the bot).")
+                        self.killed = True
+                        self.bus.publish(Event(EventType.EMERGENCY_KILL, f"{agent.name} frozen {lag:.0f}s"))
+                        return
+
+                if now - last_health_log >= self.HEALTH_LOG_EVERY_SEC:
+                    last_health_log = now
+                    db_kb = os.path.getsize(self.db_path) / 1024.0 if os.path.exists(self.db_path) else 0.0
+                    ram_mb = 0.0
+                    if PSUTIL_AVAILABLE:
+                        try:
+                            ram_mb = psutil.Process(os.getpid()).memory_info().rss / (1024.0 * 1024.0)
+                        except Exception:
+                            pass
+                    avg = sum(self.lags) / len(self.lags) if self.lags else 0.0
+                    mx = max(self.lags) if self.lags else 0.0
+                    logger.info(f"[HEALTH MONITOR] RAM: {ram_mb:.1f}MB | DB Size: {db_kb:.1f}KB | "
+                                f"Event Lag Avg: {avg * 1000:.2f}ms | Max: {mx * 1000:.2f}ms")
             except Exception as e:
                 logger.error(f"Error in Supervisor watchdog loop: {e}")
             time.sleep(5.0)

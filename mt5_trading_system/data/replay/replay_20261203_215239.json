@@ -1,0 +1,38 @@
+{
+  "days": 10,
+  "symbols": [
+    "EURUSD_",
+    "GBPUSD_",
+    "XAUUSD_",
+    "USDJPY_",
+    "AUDUSD_"
+  ],
+  "start_balance": 100000.0,
+  "end_balance": 100000.0,
+  "agents": {},
+  "top_rejections": {
+    "[EURUSD_] CostFilter REJECT: net RR after cos": 1
+  },
+  "lazy_gate_stats": {
+    "no pullback to H1 EMA20-50 zone": 848,
+    "M5 RSI has not resumed through 50": 283,
+    "VOLATILE regime frozen": 256,
+    "no H1 trend": 159,
+    "H1 ADX 19 < 25": 156,
+    "H1 ADX 15 < 25": 150,
+    "H1 ADX 18 < 25": 146,
+    "H1 ADX 17 < 25": 122,
+    "H1 ADX 12 < 25": 118,
+    "H1 ADX 13 < 25": 99,
+    "H1 ADX 14 < 25": 92,
+    "spread wide": 89,
+    "H1 ADX 20 < 25": 84,
+    "H1 ADX 25 < 25": 60,
+    "H1 ADX 16 < 25": 56
+  },
+  "lazy_scores_seen": [
+    63.4,
+    69.4,
+    71.7
+  ]
+}

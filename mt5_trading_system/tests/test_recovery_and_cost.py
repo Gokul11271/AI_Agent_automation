@@ -115,8 +115,11 @@ class TestRecoveryManager(unittest.TestCase):
 
 class TestRiskAgentCostFilter(unittest.TestCase):
     def setUp(self):
+        tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        tmp.close()
+        self.db_path = tmp.name
         self.event_bus = EventBus()
-        self.state_store = StateStore()
+        self.state_store = StateStore(db_path=self.db_path)
         self.state_store.balance = 99_983.65
         self.state_store.daily_start_balance = 100_000.0
 
@@ -131,9 +134,10 @@ class TestRiskAgentCostFilter(unittest.TestCase):
             "max_portfolio_risk_pct": 5.0,
             "commission_per_lot_rt": 32.20,
             "min_rr_after_cost": 1.0,
-            "assumed_win_probability": 0.50
+            "assumed_win_probability": 0.50,
+            "cooldown_minutes_after_loss": 5,
         }
-        self.risk_agent = RiskAgent(self.event_bus, self.risk_config, self.state_store)
+        self.risk_agent = RiskAgent(self.event_bus, self.risk_config, self.state_store, db_path=self.db_path)
         self.risk_agent.start()
 
     def test_risk_agent_blocks_trade_eaten_by_costs(self):
@@ -161,6 +165,68 @@ class TestRiskAgentCostFilter(unittest.TestCase):
         self.assertEqual(len(rejections), 1)
         self.assertIn("CostFilter REJECT", rejections[0]["reason"])
 
+    def test_risk_agent_loss_cooldown_from_order_status(self):
+        # Fire ORDER_STATUS with CLOSED status and negative pnl
+        closed_event = Event(EventType.ORDER_STATUS, {
+            "symbol": "XAGUSD_",
+            "status": "CLOSED",
+            "pnl": -80.00,
+            "timestamp": 1000.0
+        })
+        self.risk_agent.handle_order_status(closed_event)
+
+        self.assertEqual(self.risk_agent.symbol_consecutive_losses.get("XAGUSD_"), 1)
+        self.assertEqual(self.risk_agent.last_loss_time.get("XAGUSD_"), 1000.0)
+
+        # Immediate new intent at t = 1010 (within 15m cooldown) should be REJECTED
+        rejections = []
+        self.event_bus.subscribe(EventType.ORDER_REJECTED, lambda e: rejections.append(e.payload))
+        
+        intent = {
+            "symbol": "XAGUSD_",
+            "action": "BUY",
+            "volume": 0.10,
+            "price": 30.000,
+            "sl": 29.500,
+            "tp": 31.000,
+            "spread": 0.02,
+            "atr": 0.30,
+            "price_time": 1010.0
+        }
+        self.risk_agent.evaluate_intent(Event(EventType.TRADE_INTENT, intent))
+        self.assertTrue(any("Loss cooldown active" in r.get("reason", "") for r in rejections))
+
+    def test_risk_agent_per_symbol_consecutive_losses(self):
+        # 2 consecutive losses on XAGUSD_
+        for _ in range(2):
+            self.risk_agent.handle_order_status(Event(EventType.ORDER_STATUS, {
+                "symbol": "XAGUSD_",
+                "status": "CLOSED",
+                "pnl": -50.00,
+                "timestamp": 1000.0
+            }))
+
+        self.assertEqual(self.risk_agent.symbol_consecutive_losses.get("XAGUSD_"), 2)
+
+        # Trade intent at t = 2000 (after cooldown expired) should still be rejected by per-symbol consecutive losses!
+        rejections = []
+        self.event_bus.subscribe(EventType.ORDER_REJECTED, lambda e: rejections.append(e.payload))
+        
+        intent = {
+            "symbol": "XAGUSD_",
+            "action": "BUY",
+            "volume": 0.10,
+            "price": 30.000,
+            "sl": 29.500,
+            "tp": 31.000,
+            "spread": 0.02,
+            "atr": 0.30,
+            "price_time": 1400.0  # Single loss cooldown (300s) expired, but consecutive loss cooldown (1800s) active!
+        }
+        self.risk_agent.evaluate_intent(Event(EventType.TRADE_INTENT, intent))
+        self.assertTrue(any("Per-symbol consecutive losses limit reached" in r.get("reason", "") for r in rejections))
+
 
 if __name__ == "__main__":
     unittest.main()
+

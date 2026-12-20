@@ -1,418 +1,281 @@
 import logging
+import threading
 import time
 import uuid
-import threading
+
 from agents.base_agent import BaseAgent
 from core.event_bus import EventBus, Event, EventType
+from core.state import position_from_broker
+from utils.mt5_client import C
 
 logger = logging.getLogger("mt5_agent_system.execution_agent")
 
-try:
-    import MetaTrader5 as mt5
-    MT5_AVAILABLE = True
-except ImportError:
-    MT5_AVAILABLE = False
+MARKET_CLOSED_COOLDOWN_SEC = 300
 
-# MT5 retcode for market closed
-_RETCODE_MARKET_CLOSED = 10018
-_MARKET_CLOSED_COOLDOWN_SEC = 300  # 5 minutes
 
 class ExecutionAgent(BaseAgent):
-    def __init__(self, event_bus: EventBus, mt5_client, state_store, magic_number=123456, deviation=10):
+    """
+    Sends approved orders to the broker and keeps StateStore.open_positions in sync with it.
+
+    Every order gets exactly one terminal ORDER_STATUS after PENDING: FILLED or REJECTED.
+    Every filled position later gets exactly one CLOSED (with net P&L from the broker's
+    deal history and a close_reason).
+
+    The same code runs in live and mock mode - MT5Client provides the broker.
+    When MT5 is disconnected, new orders are rejected and the sync loop pauses; nothing
+    is closed or invented.
+    """
+
+    def __init__(self, event_bus: EventBus, mt5_client, state_store, magic_to_agent: dict | None = None,
+                 deviation=10, exit_manager=None, sync_interval=1.0, clock=time.time):
         super().__init__("ExecutionAgent", event_bus)
         self.mt5 = mt5_client
         self.state_store = state_store
-        self.magic_number = magic_number
+        self.magic_to_agent = magic_to_agent or {}
         self.deviation = deviation
+        self.exit_manager = exit_manager
+        self.sync_interval = sync_interval
+        self.clock = clock
         self.thread = None
-        # Per-symbol market-closed backoff: symbol -> epoch time when cooldown expires
-        self._market_closed_until: dict = {}
-        
+        self._market_closed_until = {}
+        self._closed_tickets = set()
         self.bus.subscribe(EventType.ORDER_APPROVED, self.execute_order)
 
     def start(self):
         self.is_running = True
-        logger.info("ExecutionAgent starting background resync thread...")
-        self.thread = threading.Thread(target=self._resync_loop, daemon=True)
+        self.thread = threading.Thread(target=self._sync_loop, daemon=True, name="execution-sync")
         self.thread.start()
         logger.info("ExecutionAgent started.")
 
     def stop(self):
         self.is_running = False
         if self.thread:
-            self.thread.join(timeout=2.0)
+            self.thread.join(timeout=3.0)
         logger.info("ExecutionAgent stopped.")
 
+    # ------------------------------------------------------------------ order placement
+    def _status(self, intent, status, **extra):
+        payload = {
+            "client_order_id": intent["client_order_id"], "symbol": intent.get("symbol"),
+            "action": intent.get("action"), "volume": intent.get("volume"), "price": intent.get("price"),
+            "sl": intent.get("sl"), "tp": intent.get("tp"), "agent": intent.get("agent"),
+            "status": status, "timestamp": self.clock(),
+        }
+        payload.update(extra)
+        self.bus.publish(Event(EventType.ORDER_STATUS, payload))
+
+    def _reject(self, intent, reason, retcode=None, log_level=logging.WARNING):
+        logger.log(log_level, f"[{intent.get('symbol')}] [{intent.get('agent')}] Order REJECTED: {reason}")
+        self._status(intent, "REJECTED", reason=reason)
+        if retcode is not None:
+            self.bus.publish(Event(EventType.ORDER_FAILED, {
+                "client_order_id": intent["client_order_id"], "symbol": intent.get("symbol"),
+                "agent": intent.get("agent"), "retcode": retcode, "comment": reason}))
+
     def execute_order(self, event: Event):
-        if not self.is_running: return
+        if not self.is_running:
+            return
         self.record_heartbeat()
         intent = event.payload
-        
-        symbol = intent.get('symbol')
-        action = intent.get('action')
-        volume = intent.get('volume', 0.01)
-        price = intent.get('price')
-        sl = intent.get('sl')
-        tp = intent.get('tp')
-        
-        # Generate client order ID if not already present
-        client_order_id = intent.get('client_order_id', str(uuid.uuid4())[:8])
-        intent['client_order_id'] = client_order_id
+        intent.setdefault("client_order_id", uuid.uuid4().hex[:10])
+        symbol, action = intent.get("symbol"), intent.get("action")
+        agent = intent.get("agent", "ACTIVE")
+        magic = int(intent.get("magic", 0))
 
-        # 1. Transition: PENDING
-        logger.info(f"[{symbol}] Order INTENT approved. Status: PENDING execution. ClientID: {client_order_id}")
-        self.bus.publish(Event(EventType.ORDER_STATUS, {
-            "client_order_id": client_order_id,
-            "symbol": symbol,
-            "action": action,
-            "volume": volume,
-            "price": price,
-            "sl": sl,
-            "tp": tp,
-            "status": "PENDING",
-            "timestamp": time.time()
-        }))
+        self._status(intent, "PENDING")
+        try:
+            if not self.mt5.is_ready():
+                return self._reject(intent, "MT5 disconnected - no orders until reconnect")
 
-        # Live Execution or Mock Execution
-        if getattr(self.mt5, 'mock_mode', True) or not MT5_AVAILABLE:
-            # Simulate latency (100ms)
-            time.sleep(0.100)
-            
-            # 2. Transition: FILLED
-            logger.info(f"[{symbol}] Mock order filled at {price:.5f}. ClientID: {client_order_id}")
-            
-            self.bus.publish(Event(EventType.ORDER_STATUS, {
-                "client_order_id": client_order_id,
-                "symbol": symbol,
-                "action": action,
-                "volume": volume,
-                "price": price,
-                "sl": sl,
-                "tp": tp,
-                "status": "FILLED",
-                "timestamp": time.time()
-            }))
-            
-            # Populate StateStore open positions
-            self.state_store.open_positions[client_order_id] = {
-                "client_order_id": client_order_id,
-                "ticket": None,
-                "symbol": symbol,
-                "action": action,
-                "volume": volume,
-                "price": price,
-                "sl": sl,
-                "tp": tp,
-                "status": "OPEN",
-                "timestamp": time.time(),
-                "pnl": 0.0
+            now = self.clock()
+            if now < self._market_closed_until.get(symbol, 0):
+                return self._reject(intent, "Market closed cooldown active", log_level=logging.DEBUG)
+
+            info = self.mt5.get_symbol_info(symbol)
+            if not info:
+                return self._reject(intent, "Symbol not found in MT5")
+            if getattr(info, "trade_mode", 4) != 4:  # 4 = SYMBOL_TRADE_MODE_FULL
+                self._market_closed_until[symbol] = now + MARKET_CLOSED_COOLDOWN_SEC
+                return self._reject(intent, f"Symbol not open for new trades (trade_mode={info.trade_mode})")
+
+            tick = self.mt5.get_tick(symbol)
+            if not tick:
+                return self._reject(intent, "Live tick unavailable")
+
+            digits = int(info.digits)
+            step = float(info.volume_step or 0.01)
+            volume = max(float(info.volume_min or 0.01),
+                         min(float(info.volume_max or 100.0), round(round(float(intent["volume"]) / step) * step, 2)))
+            bid, ask = float(tick.bid), float(tick.ask)
+            price = ask if action == "BUY" else bid
+
+            # Keep the SL/TP *distances* the strategy chose, re-anchored on the real fill side,
+            # and respect the broker's minimum stop distance.
+            sl_dist = abs(float(intent["price"]) - float(intent["sl"]))
+            tp_dist = abs(float(intent["price"]) - float(intent["tp"]))
+            point = float(getattr(info, "point", 0.00001) or 0.00001)
+            min_dist = max(float(getattr(info, "trade_stops_level", 0) or 0) * point, ask - bid, 5 * point)
+            sl_dist, tp_dist = max(sl_dist, min_dist), max(tp_dist, min_dist)
+            if action == "BUY":
+                sl, tp = round(price - sl_dist, digits), round(price + tp_dist, digits)
+            else:
+                sl, tp = round(price + sl_dist, digits), round(price - tp_dist, digits)
+
+            request = {
+                "action": C.TRADE_ACTION_DEAL, "symbol": symbol, "volume": volume,
+                "type": C.ORDER_TYPE_BUY if action == "BUY" else C.ORDER_TYPE_SELL,
+                "price": round(price, digits), "sl": sl, "tp": tp, "deviation": int(self.deviation),
+                "magic": magic, "comment": f"{agent[:3]}_{intent['client_order_id']}"[:31],
+                "type_time": C.ORDER_TIME_GTC, "type_filling": self.mt5.get_filling_mode(symbol),
             }
-            
-            self.bus.publish(Event(EventType.ORDER_EXECUTED, {
-                "client_order_id": client_order_id,
-                "symbol": symbol,
-                "action": action,
-                "volume": volume,
-                "price": price,
-                "sl": sl,
-                "tp": tp,
-                "status": "OPEN",
-                "timestamp": time.time()
-            }))
-        else:
-            # Live MT5 Broker Execution
-            try:
-                # --- Pre-flight: Market Closed Cooldown Check ---
-                now = time.time()
-                closed_until = self._market_closed_until.get(symbol, 0)
-                if now < closed_until:
-                    remaining = int(closed_until - now)
-                    logger.debug(
-                        f"[{symbol}] Skipping order — market closed cooldown active "
-                        f"({remaining}s remaining). Order dropped silently."
-                    )
-                    return
 
-                symbol_info = self.mt5.get_symbol_info(symbol)
-                if not symbol_info:
-                    logger.error(f"[{symbol}] Failed to get symbol info for live execution.")
-                    self.bus.publish(Event(EventType.ORDER_STATUS, {
-                        "client_order_id": client_order_id,
-                        "symbol": symbol,
-                        "status": "REJECTED",
-                        "reason": "Symbol not found in MT5",
-                        "timestamp": time.time()
-                    }))
-                    return
+            check = self.mt5.order_check(request)
+            if check is not None and getattr(check, "retcode", 0) != 0:
+                comment = getattr(check, "comment", "preflight rejected")
+                if check.retcode == C.TRADE_RETCODE_MARKET_CLOSED or "market closed" in str(comment).lower():
+                    self._market_closed_until[symbol] = now + MARKET_CLOSED_COOLDOWN_SEC
+                return self._reject(intent, f"Preflight check failed: {comment} (retcode={check.retcode})")
 
-                # --- Pre-flight: Check symbol trade mode (4 = full access, 2 = close-only, 0 = disabled) ---
-                trade_mode = getattr(symbol_info, 'trade_mode', -1)
-                if trade_mode not in (4, 2):  # 4=SYMBOL_TRADE_MODE_FULL, 2=SYMBOL_TRADE_MODE_CLOSEONLY
-                    logger.warning(
-                        f"[{symbol}] Market is NOT tradeable right now "
-                        f"(trade_mode={trade_mode}). Setting {_MARKET_CLOSED_COOLDOWN_SEC}s cooldown."
-                    )
-                    self._market_closed_until[symbol] = now + _MARKET_CLOSED_COOLDOWN_SEC
-                    return
+            logger.info(f"[{symbol}] [{agent}] Sending {action} {volume} @ {price} SL {sl} TP {tp}")
+            result = self.mt5.order_send(request)
+            if not result or result.retcode != C.TRADE_RETCODE_DONE:
+                retcode = result.retcode if result else -1
+                comment = result.comment if result else f"order_send returned None ({self.mt5.last_error()})"
+                if retcode == C.TRADE_RETCODE_MARKET_CLOSED:
+                    self._market_closed_until[symbol] = self.clock() + MARKET_CLOSED_COOLDOWN_SEC
+                    return self._reject(intent, "Market closed (retcode 10018)")
+                return self._reject(intent, f"MT5 retcode {retcode}: {comment}", retcode=retcode)
 
-                digits = symbol_info.digits
-                vol_step = symbol_info.volume_step or 0.01
-                vol_min = symbol_info.volume_min or 0.01
-                vol_max = symbol_info.volume_max or 100.0
-
-                # Ensure volume adheres to broker step limits
-                adj_volume = round(round(float(volume) / vol_step) * vol_step, 2)
-                adj_volume = max(vol_min, min(vol_max, adj_volume))
-
-                tick = self.mt5.get_tick(symbol)
-                if not tick:
-                    logger.error(f"[{symbol}] Failed to fetch live tick for order placement.")
-                    self.bus.publish(Event(EventType.ORDER_STATUS, {
-                        "client_order_id": client_order_id,
-                        "symbol": symbol,
-                        "status": "REJECTED",
-                        "reason": "Live tick unavailable",
-                        "timestamp": time.time()
-                    }))
-                    return
-
-                order_type = mt5.ORDER_TYPE_BUY if action == 'BUY' else mt5.ORDER_TYPE_SELL
-                exec_price = float(tick.ask) if action == 'BUY' else float(tick.bid)
-                exec_price = round(exec_price, digits)
-                sl_price = round(float(sl), digits) if sl else 0.0
-                tp_price = round(float(tp), digits) if tp else 0.0
-                filling_mode = self.mt5.get_filling_mode(symbol)
-
-                request = {
-                    "action": mt5.TRADE_ACTION_DEAL,
-                    "symbol": symbol,
-                    "volume": float(adj_volume),
-                    "type": order_type,
-                    "price": exec_price,
-                    "sl": sl_price,
-                    "tp": tp_price,
-                    "deviation": int(self.deviation),
-                    "magic": int(self.magic_number),
-                    "comment": f"AGT_{client_order_id}",
-                    "type_time": mt5.ORDER_TIME_GTC,
-                    "type_filling": filling_mode
+            ticket = int(result.order or result.deal)
+            fill = float(result.price) if result.price else price
+            logger.info(f"[{symbol}] [{agent}] FILLED ticket {ticket} {action} {volume} @ {fill}")
+            with self.state_store.lock:
+                self.state_store.open_positions[ticket] = {
+                    "ticket": ticket, "client_order_id": intent["client_order_id"], "symbol": symbol,
+                    "action": action, "volume": volume, "price": fill, "price_current": fill,
+                    "sl": sl, "tp": tp, "initial_sl": sl, "pnl": 0.0, "magic": magic, "agent": agent,
+                    "regime_at_entry": intent.get("regime"), "pattern": intent.get("pattern"),
+                    "opened_at": self.clock(), "status": "OPEN",
                 }
+            self.state_store.record_trade_opened(agent)
+            self._status(intent, "FILLED", ticket=ticket, price=fill, volume=volume, sl=sl, tp=tp)
+            self.bus.publish(Event(EventType.ORDER_EXECUTED, {
+                "client_order_id": intent["client_order_id"], "ticket": ticket, "symbol": symbol,
+                "action": action, "volume": volume, "price": fill, "sl": sl, "tp": tp, "agent": agent,
+                "status": "OPEN", "timestamp": self.clock()}))
+        except Exception as e:
+            logger.error(f"[{symbol}] Unexpected exception placing order: {e}", exc_info=True)
+            self._reject(intent, f"Exception: {e}")
 
-                logger.info(f"[{symbol}] Sending LIVE MT5 Deal Request: {request}")
-                result = self.mt5.order_send(request)
+    # ------------------------------------------------------------------ closing (used by ExitManager / panel)
+    def close_position(self, ticket: int, reason: str) -> bool:
+        with self.state_store.lock:
+            pos = self.state_store.open_positions.get(ticket)
+            if pos is not None:
+                pos["close_reason"] = reason
+        res = self.mt5.close_position(ticket, deviation=self.deviation, comment=reason)
+        ok = bool(res and res.retcode == C.TRADE_RETCODE_DONE)
+        if ok:
+            logger.info(f"Closed ticket {ticket} ({reason}).")
+            self._sync_once()  # publish CLOSED immediately
+        else:
+            logger.error(f"Failed to close ticket {ticket} ({reason}): {getattr(res, 'comment', res)}")
+        return ok
 
-                if result and result.retcode == mt5.TRADE_RETCODE_DONE:
-                    actual_price = result.price if result.price > 0 else exec_price
-                    ticket = result.order or result.deal
-                    logger.info(f"[{symbol}] LIVE MT5 ORDER FILLED! Ticket: {ticket} | Deal: {result.deal} | Price: {actual_price} | ClientID: {client_order_id}")
-                    
-                    self.bus.publish(Event(EventType.ORDER_STATUS, {
-                        "client_order_id": client_order_id,
-                        "ticket": ticket,
-                        "deal": result.deal,
-                        "symbol": symbol,
-                        "action": action,
-                        "volume": adj_volume,
-                        "price": actual_price,
-                        "sl": sl_price,
-                        "tp": tp_price,
-                        "status": "FILLED",
-                        "timestamp": time.time()
-                    }))
+    def close_agent_positions(self, agent: str, reason: str) -> int:
+        tickets = [p["ticket"] for p in self.state_store.positions_snapshot() if p.get("agent") == agent]
+        return sum(1 for t in tickets if self.close_position(t, reason))
 
-                    self.state_store.open_positions[client_order_id] = {
-                        "client_order_id": client_order_id,
-                        "ticket": ticket,
-                        "deal": result.deal,
-                        "symbol": symbol,
-                        "action": action,
-                        "volume": adj_volume,
-                        "price": actual_price,
-                        "sl": sl_price,
-                        "tp": tp_price,
-                        "status": "OPEN",
-                        "timestamp": time.time(),
-                        "pnl": 0.0
-                    }
+    def close_all(self, reason: str) -> int:
+        tickets = [p["ticket"] for p in self.state_store.positions_snapshot()]
+        return sum(1 for t in tickets if self.close_position(t, reason))
 
-                    self.bus.publish(Event(EventType.ORDER_EXECUTED, {
-                        "client_order_id": client_order_id,
-                        "ticket": ticket,
-                        "symbol": symbol,
-                        "action": action,
-                        "volume": adj_volume,
-                        "price": actual_price,
-                        "sl": sl_price,
-                        "tp": tp_price,
-                        "status": "OPEN",
-                        "timestamp": time.time()
-                    }))
-                else:
-                    err_msg = result.comment if result else f"MT5 error {mt5.last_error()}"
-                    retcode = result.retcode if result else -1
-
-                    if retcode == _RETCODE_MARKET_CLOSED:
-                        # Suppress repeated logspam — set a backoff and warn once
-                        self._market_closed_until[symbol] = time.time() + _MARKET_CLOSED_COOLDOWN_SEC
-                        logger.warning(
-                            f"[{symbol}] Market closed (Retcode 10018). "
-                            f"Suppressing further orders for {_MARKET_CLOSED_COOLDOWN_SEC}s "
-                            f"(until ~{time.strftime('%H:%M:%S', time.localtime(self._market_closed_until[symbol]))}). "
-                            f"No positions opened."
-                        )
-                    else:
-                        logger.error(f"[{symbol}] LIVE MT5 ORDER REJECTED! Retcode: {retcode} | Message: {err_msg}")
-                        self.bus.publish(Event(EventType.ORDER_STATUS, {
-                            "client_order_id": client_order_id,
-                            "symbol": symbol,
-                            "status": "REJECTED",
-                            "reason": f"MT5 Retcode {retcode}: {err_msg}",
-                            "timestamp": time.time()
-                        }))
-                        self.bus.publish(Event(EventType.ORDER_FAILED, {
-                            "client_order_id": client_order_id,
-                            "symbol": symbol,
-                            "retcode": retcode,
-                            "comment": err_msg
-                        }))
-            except Exception as e:
-                logger.error(f"[{symbol}] Unexpected exception in live order execution: {e}", exc_info=True)
-                self.bus.publish(Event(EventType.ORDER_STATUS, {
-                    "client_order_id": client_order_id,
-                    "symbol": symbol,
-                    "status": "REJECTED",
-                    "reason": str(e),
-                    "timestamp": time.time()
-                }))
-
-    def _resync_loop(self):
+    # ------------------------------------------------------------------ broker sync
+    def _sync_loop(self):
         while self.is_running:
             self.record_heartbeat()
             try:
-                if getattr(self.mt5, 'mock_mode', True) or not MT5_AVAILABLE:
-                    # In Mock Mode, simulate tick updates on the open positions and close if SL/TP hit
-                    to_remove = []
-                    for cid, pos in list(self.state_store.open_positions.items()):
-                        symbol = pos['symbol']
-                        state = self.state_store.get_market_state(symbol)
-                        if not state:
-                            continue
-                            
-                        current_price = state.current_price
-                        action = pos['action']
-                        sl = pos['sl']
-                        tp = pos['tp']
-                        
-                        contract_size = 100000.0
-                        if "XAU" in symbol:
-                            contract_size = 100.0
-                        elif "NAS" in symbol:
-                            contract_size = 10.0
-                            
-                        point_val = contract_size * pos['volume']
-                        
-                        if action == 'BUY':
-                            pnl = (current_price - pos['price']) * point_val
-                            hit_sl = current_price <= sl if sl else False
-                            hit_tp = current_price >= tp if tp else False
-                        else:
-                            pnl = (pos['price'] - current_price) * point_val
-                            hit_sl = current_price >= sl if sl else False
-                            hit_tp = current_price <= tp if tp else False
-                            
-                        pos['pnl'] = pnl
-                        
-                        if hit_sl or hit_tp:
-                            reason = "SL" if hit_sl else "TP"
-                            logger.info(f"[{symbol}] Position {cid} closed by {reason} at {current_price:.5f}. PnL: ${pnl:.2f}")
-                            
-                            self.bus.publish(Event(EventType.ORDER_STATUS, {
-                                "client_order_id": cid,
-                                "symbol": symbol,
-                                "action": action,
-                                "volume": pos['volume'],
-                                "price": current_price,
-                                "sl": sl,
-                                "tp": tp,
-                                "status": "CLOSED",
-                                "pnl": pnl,
-                                "timestamp": time.time()
-                            }))
-                            to_remove.append(cid)
-                            
-                    for cid in to_remove:
-                        if cid in self.state_store.open_positions:
-                            del self.state_store.open_positions[cid]
-                else:
-                    # Live Broker Mode: Sync active positions from MT5
-                    active_positions = self.mt5.get_positions()
-                    mt5_ticket_map = {p['ticket']: p for p in active_positions}
-                    
-                    # Update real-time account balance & equity
-                    acc = self.mt5.get_account_info()
-                    if acc and 'balance' in acc:
-                        self.state_store.balance = float(acc['balance'])
-                    
-                    to_remove = []
-                    for cid, pos in list(self.state_store.open_positions.items()):
-                        ticket = pos.get('ticket')
-                        if ticket and ticket in mt5_ticket_map:
-                            mt5_pos = mt5_ticket_map[ticket]
-                            vol = float(mt5_pos.get('volume', 0.0))
-                            # Net floating pnl = gross profit + swap - round-trip commission
-                            comm_est = vol * 32.20
-                            pos['pnl'] = round(float(mt5_pos.get('profit', 0.0)) + float(mt5_pos.get('swap', 0.0)) - comm_est, 2)
-                        elif ticket:
-                            # Position was closed in MT5 (hit SL, TP, or closed by broker)
-                            if not hasattr(self, '_processed_closed_tickets'):
-                                self._processed_closed_tickets = set()
-
-                            deals = mt5.history_deals_get(position=ticket)
-                            pnl = pos.get('pnl', 0.0)
-                            close_price = pos.get('price', 0.0)
-                            if deals:
-                                # Sum all deals (entry + exit) to ensure all commissions and swaps are fully captured
-                                pnl = round(sum(d.profit + d.swap + d.commission for d in deals), 2)
-                                out_deals = [d for d in deals if d.entry == mt5.DEAL_ENTRY_OUT]
-                                close_price = out_deals[-1].price if out_deals else deals[-1].price
-                            
-                            logger.info(f"[{pos['symbol']}] Live MT5 Position {ticket} CLOSED. Final Net PnL: ${pnl:.2f} at {close_price}")
-                            
-                            self.bus.publish(Event(EventType.ORDER_STATUS, {
-                                "client_order_id": cid,
-                                "ticket": ticket,
-                                "symbol": pos['symbol'],
-                                "action": pos['action'],
-                                "volume": pos['volume'],
-                                "price": close_price,
-                                "sl": pos.get('sl'),
-                                "tp": pos.get('tp'),
-                                "status": "CLOSED",
-                                "pnl": pnl,
-                                "timestamp": time.time()
-                            }))
-                            
-                            # Update system stats idempotently
-                            if ticket not in self._processed_closed_tickets:
-                                self._processed_closed_tickets.add(ticket)
-                                self.state_store.daily_pnl += pnl
-                                if pnl < 0:
-                                    self.state_store.consecutive_losses += 1
-                                else:
-                                    self.state_store.consecutive_losses = 0
-                                
-                                # Check if daily loss limit was reached
-                                max_daily_loss = float(getattr(self.state_store, 'daily_start_balance', self.state_store.balance) or 10000.0) * 0.03
-                                if self.state_store.daily_pnl <= -max_daily_loss:
-                                    self.state_store.daily_loss_lockout = True
-                                    self.state_store.persist_daily_state()
-                                    
-                            to_remove.append(cid)
-                            
-                    for cid in to_remove:
-                        if cid in self.state_store.open_positions:
-                            del self.state_store.open_positions[cid]
+                self.state_store.rollover_if_new_day()
+                if self._sync_once() and self.exit_manager is not None:
+                    self.exit_manager.manage()
             except Exception as e:
-                logger.error(f"Error in ExecutionAgent resync: {e}")
-            time.sleep(1.0)
+                logger.error(f"Execution sync error: {e}", exc_info=True)
+            time.sleep(self.sync_interval)
 
+    def _sync_once(self) -> bool:
+        """Refresh balance/positions from the broker. Returns False if the broker can't be queried."""
+        if not self.mt5.is_ready():
+            return False
+        positions = self.mt5.get_positions()
+        if positions is None:
+            return False
+        acc = self.mt5.get_account_info()
+        if acc:
+            self.state_store.balance = float(acc.get("balance", self.state_store.balance))
+            self.state_store.equity = float(acc.get("equity", self.state_store.equity))
+            self.state_store.ensure_day_start()
+
+        broker = {p["ticket"]: p for p in positions
+                  if not self.magic_to_agent or p.get("magic") in self.magic_to_agent}
+        closed = []
+        with self.state_store.lock:
+            for ticket, pos in self.state_store.open_positions.items():
+                bp = broker.get(ticket)
+                if bp is not None:
+                    pos["profit"], pos["swap"] = float(bp.get("profit", 0.0)), float(bp.get("swap", 0.0))
+                    pos["pnl"] = pos["profit"] + pos["swap"]
+                    pos["price_current"] = float(bp.get("price_current", pos["price"]) or pos["price"])
+                    pos["sl"], pos["tp"] = float(bp.get("sl") or 0.0), float(bp.get("tp") or 0.0)
+                else:
+                    closed.append(ticket)
+            # adopt our positions the bot doesn't know about yet (e.g. filled during a reconnect)
+            for ticket, bp in broker.items():
+                if ticket not in self.state_store.open_positions and ticket not in self._closed_tickets:
+                    self.state_store.open_positions[ticket] = position_from_broker(bp, self.magic_to_agent)
+                    logger.warning(f"Adopted untracked broker position {ticket} ({bp.get('symbol')}).")
+
+        for ticket in closed:
+            self._finalise_close(ticket)
+        return True
+
+    def _finalise_close(self, ticket):
+        with self.state_store.lock:
+            pos = self.state_store.open_positions.pop(ticket, None)
+        if pos is None or ticket in self._closed_tickets:
+            return
+        self._closed_tickets.add(ticket)
+
+        pnl, close_price = pos.get("pnl", 0.0), pos.get("price_current", pos.get("price"))
+        deals = self.mt5.get_position_deals(ticket)
+        if deals:
+            pnl = round(sum(float(d.profit) + float(d.swap) + float(d.commission) for d in deals), 2)
+            outs = [d for d in deals if d.entry == C.DEAL_ENTRY_OUT]
+            if outs:
+                close_price = float(outs[-1].price)
+
+        reason = pos.get("close_reason") or self._infer_reason(pos, close_price)
+        logger.info(f"[{pos['symbol']}] [{pos.get('agent')}] Position {ticket} CLOSED ({reason}). "
+                    f"Net P&L ${pnl:.2f} @ {close_price}")
+        self.state_store.record_closed_trade(pos["symbol"], pnl)
+        self.bus.publish(Event(EventType.ORDER_STATUS, {
+            "client_order_id": pos.get("client_order_id"), "ticket": ticket, "symbol": pos["symbol"],
+            "action": pos["action"], "volume": pos["volume"], "price": close_price, "sl": pos.get("sl"),
+            "tp": pos.get("tp"), "agent": pos.get("agent"), "status": "CLOSED", "pnl": pnl,
+            "close_reason": reason, "timestamp": self.clock()}))
+
+    @staticmethod
+    def _infer_reason(pos, close_price):
+        if not close_price:
+            return "BROKER"
+        sl, tp = pos.get("sl") or 0.0, pos.get("tp") or 0.0
+        tol = max(abs(pos["price"]) * 0.0002, 1e-9)
+        if tp and abs(close_price - tp) <= tol:
+            return "TAKE_PROFIT"
+        if sl and abs(close_price - sl) <= tol:
+            entry = pos["price"]
+            in_profit = (sl > entry) if pos["action"] == "BUY" else (sl < entry)
+            if not in_profit:
+                return "STOP_LOSS"
+            locked = pos.get("locked_progress")
+            return f"PROFIT_LOCK_STOP {locked:.0%}" if locked and locked >= 0.25 else "BREAKEVEN_STOP"
+        return "BROKER"

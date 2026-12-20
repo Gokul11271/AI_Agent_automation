@@ -1,0 +1,131 @@
+{
+  "label": "B_nofc_off",
+  "overrides": [
+    "traders.ACTIVE.exit.fast_cut=false",
+    "traders.ACTIVE.exit.regime_flip=off"
+  ],
+  "days": 60,
+  "symbols": [
+    "EURUSD_",
+    "GBPUSD_",
+    "USDJPY_",
+    "AUDUSD_",
+    "USDCAD_",
+    "USDCHF_",
+    "NZDUSD_",
+    "EURJPY_",
+    "GBPJPY_",
+    "EURGBP_",
+    "XAUUSD_",
+    "XTI_",
+    "BTCUSD_"
+  ],
+  "start_balance": 100000.0,
+  "end_balance": 96647.75,
+  "agents": {
+    "ACTIVE": {
+      "trades": 136,
+      "net_pnl": -3352.25,
+      "win_rate_pct": 47.8,
+      "avg_win": 203.09,
+      "avg_loss": -233.14,
+      "expectancy": -24.65,
+      "profit_factor": 0.8,
+      "max_drawdown": 4368.59,
+      "max_drawdown_pct": 4.37,
+      "trades_per_day": 3.17,
+      "exit_reasons": {
+        "END_OF_REPLAY": {
+          "n": 3,
+          "pnl": 321.94
+        },
+        "PROFIT_LOCK": {
+          "n": 4,
+          "pnl": 474.33
+        },
+        "PROFIT_LOCK_STOP": {
+          "n": 30,
+          "pnl": 3455.49
+        },
+        "STOP_LOSS": {
+          "n": 57,
+          "pnl": -14883.61
+        },
+        "TAKE_PROFIT": {
+          "n": 18,
+          "pnl": 7241.6
+        },
+        "WEEKEND_FLATTEN": {
+          "n": 24,
+          "pnl": 38.0
+        }
+      },
+      "by_symbol": {
+        "USDJPY_": {
+          "n": 14,
+          "pnl": -1168.94
+        },
+        "EURGBP_": {
+          "n": 12,
+          "pnl": -1026.79
+        },
+        "XTI_": {
+          "n": 19,
+          "pnl": -612.18
+        },
+        "XAUUSD_": {
+          "n": 13,
+          "pnl": -593.27
+        },
+        "AUDUSD_": {
+          "n": 13,
+          "pnl": -490.83
+        },
+        "USDCHF_": {
+          "n": 9,
+          "pnl": -362.8
+        },
+        "GBPUSD_": {
+          "n": 14,
+          "pnl": -283.08
+        },
+        "EURJPY_": {
+          "n": 10,
+          "pnl": -121.63
+        },
+        "NZDUSD_": {
+          "n": 3,
+          "pnl": 80.66
+        },
+        "USDCAD_": {
+          "n": 5,
+          "pnl": 102.29
+        },
+        "EURUSD_": {
+          "n": 16,
+          "pnl": 109.58
+        },
+        "GBPJPY_": {
+          "n": 8,
+          "pnl": 1014.74
+        }
+      }
+    }
+  },
+  "top_rejections": {
+    "Spread too wide (6500.0 points > 5000 limit f": 65,
+    "Correlated risk limit reached: 2 open positio": 60,
+    "Regime change cooldown active (180s remaining": 41,
+    "[EURUSD_] CostFilter REJECT: net RR after cos": 26,
+    "[GBPUSD_] CostFilter REJECT: net RR after cos": 23,
+    "Consecutive losses limit reached (3 >= 3, 180": 23,
+    "[USDCAD_] CostFilter REJECT: net RR after cos": 22,
+    "[GBPJPY_] CostFilter REJECT: net RR after cos": 19,
+    "Consecutive losses limit reached (3 >= 3, 150": 19,
+    "Consecutive losses limit reached (3 >= 3, 300": 17,
+    "Consecutive losses limit reached (3 >= 3, 900": 16,
+    "Consecutive losses limit reached (3 >= 3, 600": 16
+  },
+  "lazy_gate_stats": {},
+  "lazy_scores_seen": []
+}

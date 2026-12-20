@@ -4,7 +4,7 @@ import yaml
 import logging
 
 # Add project base directory to python path
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from core.event_bus import EventBus
 from agents.alert_agent import AlertAgent
@@ -41,10 +41,12 @@ def test_alerts():
     alert_agent.start()
 
     logger.info("Dispatching test notifications...")
-    alert_agent.send_notification("Test Info Notification: Connection established.", severity="INFO")
-    alert_agent.send_notification("Test Warning Notification: Latency spike detected.", severity="WARNING")
-    alert_agent.send_notification("Test Critical Notification: System halted.", severity="CRITICAL")
-    
+    alert_agent.notify("Test Info Notification: Connection established.", severity="INFO")
+    alert_agent.notify("Test Warning Notification: Latency spike detected.", severity="WARNING")
+    alert_agent.notify("Test Critical Notification: System halted.", severity="CRITICAL")
+
+    import time
+    time.sleep(8)  # alerts are sent from a background thread
     alert_agent.stop()
     logger.info("Alert testing completed.")
 

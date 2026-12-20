@@ -1,5 +1,7 @@
 import logging
 from strategies.base_strategy import BaseStrategy
+from strategies.patterns.gaps import grid_gap
+from utils.symbols import classify_symbol
 
 logger = logging.getLogger("mt5_agent_system.patterns.range_grid")
 
@@ -16,21 +18,7 @@ class RangeGridPattern(BaseStrategy):
         self.last_grid_time = {}
 
     def _get_symbol_gap(self, symbol: str, atr: float) -> float:
-        """Determines the appropriate grid spacing based on instrument and volatility."""
-        if "XAU" in symbol or "GOLD" in symbol:
-            return max(1.5, min(3.5, self.default_gap if self.default_gap else 2.0))
-        elif "XAG" in symbol or "SILVER" in symbol:
-            return max(0.15, min(0.50, 1.5 * atr if atr > 0 else 0.25))
-        elif "BTC" in symbol:
-            return max(150.0, 1.5 * atr if atr > 0 else 250.0)
-        elif "XTI" in symbol or "OIL" in symbol:
-            return max(0.50, 1.5 * atr if atr > 0 else 0.80)
-        elif "JPY" in symbol:
-            return max(0.12, 1.2 * atr if atr > 0 else 0.18)
-        elif "NAS" in symbol or "US100" in symbol:
-            return max(10.0, 2.0 * atr if atr > 0 else 15.0)
-        else: # FX pairs (EURUSD, GBPUSD, AUDUSD, NZDUSD, etc.)
-            return max(0.0012, 1.2 * atr if atr > 0 else 0.0018)
+        return grid_gap("RANGE", symbol, atr)
 
     def analyze(self, market_state, existing_positions=None) -> dict | None:
         symbol = market_state.symbol
@@ -45,11 +33,12 @@ class RangeGridPattern(BaseStrategy):
             return None
 
         # Check EMA trend alignment - reject range trades if 50 & 200 EMA show clear slope separation
+        ema20 = getattr(market_state, 'ema_20', price)
         ema50 = getattr(market_state, 'ema_50', price)
         ema200 = getattr(market_state, 'ema_200', price)
         if ema50 > 0 and ema200 > 0:
             ema_spread_pct = abs(ema50 - ema200) / price
-            max_ema_spread = 0.006 if ("XAU" in symbol or "GOLD" in symbol) else 0.0025
+            max_ema_spread = 0.0020 if classify_symbol(symbol) == "METAL" else 0.0015
             if ema_spread_pct > max_ema_spread and not getattr(market_state, 'is_consolidating', False):
                 return None
 
@@ -66,17 +55,21 @@ class RangeGridPattern(BaseStrategy):
         bb_middle = getattr(market_state, 'bb_middle', price)
         rsi = getattr(market_state, 'rsi', 50.0)
 
+        # Anti-falling-knife & anti-rocket momentum protection
+        is_falling_knife = (price < ema20 < ema50) and rsi > 32.0
+        is_rising_rocket = (price > ema20 > ema50) and rsi < 68.0
+
         # Disciplined entry: BUY only in lower channel with oversold RSI; SELL only in upper channel with overbought RSI
-        if price <= bb_middle and rsi < 48.0:
+        if price <= bb_middle and rsi < 48.0 and not is_falling_knife:
             action = "BUY"
             sl = price - max(0.0001, 1.5 * gap)
             tp = price + max(0.0002, 2.5 * gap) # 1.67:1 Reward-to-Risk ratio
-        elif price >= bb_middle and rsi > 52.0:
+        elif price >= bb_middle and rsi > 52.0 and not is_rising_rocket:
             action = "SELL"
             sl = price + max(0.0001, 1.5 * gap)
             tp = price - max(0.0002, 2.5 * gap) # 1.67:1 Reward-to-Risk ratio
         else:
-            return None # Neutral zone; wait for channel extremes
+            return None # Neutral zone or adverse directional momentum; wait
 
         logger.info(f"[{symbol}] RANGE GRID TRIGGER: {action} @ {price:.5f} (Gap: {gap:.4f}, ATR: {atr:.5f}, ADX: {adx:.1f}, RSI: {rsi:.1f})")
 

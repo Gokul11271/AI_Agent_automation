@@ -18,9 +18,9 @@ from agents.strategy_agent import StrategyAgent
 from agents.risk_agent import RiskAgent
 from agents.audit_agent import AuditAgent
 
-from strategies.uptrend import UptrendStrategy
-from strategies.downtrend import DowntrendStrategy
-from strategies.sideways import SidewaysStrategy
+from strategies.legacy.uptrend import UptrendStrategy
+from strategies.legacy.downtrend import DowntrendStrategy
+from strategies.legacy.sideways import SidewaysStrategy
 
 # Configure Logger for Backtester
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")

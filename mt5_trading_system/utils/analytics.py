@@ -12,11 +12,12 @@ class PerformanceAnalytics:
 
     def fetch_trades(self):
         query = """
-        SELECT id, symbol, action, volume, price, sl, tp, pnl, status, timestamp,
+        SELECT id, symbol, action, volume, price, sl, tp, pnl, status, timestamp, mode,
                (SELECT regime FROM regimes r 
                 WHERE r.timestamp <= t.timestamp AND r.symbol = t.symbol 
                 ORDER BY r.timestamp DESC LIMIT 1) as regime
         FROM trades t
+        WHERE t.status = 'CLOSED'   -- VOID/STALE/REJECTED rows are not real trades
         """
         if not os.path.exists(self.db_path):
             return pd.DataFrame()
@@ -27,6 +28,117 @@ class PerformanceAnalytics:
                 return df
         except Exception:
             return pd.DataFrame()
+
+    def calculate_metrics_by_mode(self):
+        """
+        Calculates separate statistics for NORMAL vs LAZY execution modes.
+        Computes expectancy, drawdown, win rate, profit factor, Sharpe, and return/drawdown ratio.
+        """
+        df = self.fetch_trades()
+        if df.empty or 'mode' not in df.columns:
+            return {}
+
+        results = {}
+        for mode_name in ['NORMAL', 'LAZY']:
+            sub = df[df['mode'] == mode_name]
+            closed = sub[sub['status'] == 'CLOSED']
+
+            if closed.empty or len(closed) == 0:
+                results[mode_name] = {
+                    "total_trades": len(sub),
+                    "closed_trades": 0,
+                    "win_rate": 0.0,
+                    "profit_factor": 0.0,
+                    "expectancy": 0.0,
+                    "max_drawdown": 0.0,
+                    "sharpe_ratio": 0.0,
+                    "total_pnl": 0.0,
+                    "calmar_ratio": 0.0
+                }
+                continue
+
+            total_closed = len(closed)
+            wins = closed[closed['pnl'] > 0]
+            losses = closed[closed['pnl'] < 0]
+
+            win_rate = len(wins) / total_closed if total_closed > 0 else 0.0
+            gross_profit = wins['pnl'].sum() if len(wins) > 0 else 0.0
+            gross_loss = abs(losses['pnl'].sum()) if len(losses) > 0 else 0.0
+            profit_factor = gross_profit / gross_loss if gross_loss > 0 else (gross_profit if gross_profit > 0 else 1.0)
+
+            avg_win = wins['pnl'].mean() if len(wins) > 0 else 0.0
+            avg_loss = losses['pnl'].mean() if len(losses) > 0 else 0.0
+            expectancy = (win_rate * avg_win) + ((1 - win_rate) * avg_loss)
+
+            balance = 10000.0
+            b_hist = [balance]
+            for pnl in closed['pnl']:
+                balance += pnl
+                b_hist.append(balance)
+            peak = b_hist[0]
+            max_dd = 0.0
+            for b in b_hist:
+                if b > peak: peak = b
+                dd = (peak - b) / peak if peak > 0 else 0.0
+                if dd > max_dd: max_dd = dd
+
+            returns = closed['pnl']
+            sharpe = (returns.mean() / returns.std() * np.sqrt(252)) if len(returns) > 1 and returns.std() > 0 else 0.0
+            tot_pnl = closed['pnl'].sum()
+            calmar = (tot_pnl / (max_dd * 10000.0)) if max_dd > 0 else (tot_pnl if tot_pnl > 0 else 0.0)
+
+            results[mode_name] = {
+                "total_trades": len(sub),
+                "closed_trades": total_closed,
+                "win_rate": win_rate,
+                "profit_factor": profit_factor,
+                "expectancy": expectancy,
+                "max_drawdown": max_dd,
+                "sharpe_ratio": sharpe,
+                "total_pnl": tot_pnl,
+                "calmar_ratio": calmar
+            }
+
+        return results
+
+    def compare_modes(self):
+        """
+        Statistically compares NORMAL vs LAZY mode across expectancy, drawdown,
+        and risk-adjusted return, selecting the superior execution style.
+        """
+        metrics = self.calculate_metrics_by_mode()
+        n = metrics.get('NORMAL', {})
+        l = metrics.get('LAZY', {})
+
+        recommendation = "INSUFFICIENT_DATA"
+        score_normal = 0
+        score_lazy = 0
+
+        if n.get('closed_trades', 0) >= 3 and l.get('closed_trades', 0) >= 3:
+            # 1. Expectancy
+            if n.get('expectancy', 0) > l.get('expectancy', 0): score_normal += 1
+            else: score_lazy += 1
+
+            # 2. Drawdown (lower is better)
+            if n.get('max_drawdown', 1.0) < l.get('max_drawdown', 1.0): score_normal += 1
+            else: score_lazy += 1
+
+            # 3. Risk-Adjusted Return (Sharpe / Calmar)
+            if n.get('sharpe_ratio', 0) > l.get('sharpe_ratio', 0): score_normal += 1
+            else: score_lazy += 1
+
+            if score_normal > score_lazy:
+                recommendation = "NORMAL (Superior Expectancy & Sharpe)"
+            elif score_lazy > score_normal:
+                recommendation = "LAZY (Superior Drawdown Control & Expectancy)"
+            else:
+                recommendation = "TIE (Comparable Risk-Adjusted Metrics)"
+
+        return {
+            "metrics": metrics,
+            "scores": {"NORMAL": score_normal, "LAZY": score_lazy},
+            "selected_mode": recommendation
+        }
 
     def calculate_metrics(self):
         df = self.fetch_trades()

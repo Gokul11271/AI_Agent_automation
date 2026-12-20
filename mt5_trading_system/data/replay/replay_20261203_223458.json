@@ -1,0 +1,230 @@
+{
+  "days": 60,
+  "symbols": [
+    "EURUSD_",
+    "GBPUSD_",
+    "USDJPY_",
+    "AUDUSD_",
+    "USDCAD_",
+    "USDCHF_",
+    "NZDUSD_",
+    "EURJPY_",
+    "GBPJPY_",
+    "EURGBP_",
+    "XAUUSD_",
+    "XTI_",
+    "BTCUSD_"
+  ],
+  "start_balance": 100000.0,
+  "end_balance": 93310.87,
+  "agents": {
+    "ACTIVE": {
+      "trades": 323,
+      "net_pnl": -8033.26,
+      "win_rate_pct": 32.5,
+      "avg_win": 201.42,
+      "avg_loss": -133.87,
+      "expectancy": -24.87,
+      "profit_factor": 0.72,
+      "max_drawdown": 8947.8,
+      "max_drawdown_pct": 8.95,
+      "trades_per_day": 7.54,
+      "exit_reasons": {
+        "END_OF_REPLAY": {
+          "n": 3,
+          "pnl": 343.19
+        },
+        "FAST_CUT": {
+          "n": 85,
+          "pnl": -15011.26
+        },
+        "PROFIT_LOCK": {
+          "n": 4,
+          "pnl": 678.77
+        },
+        "PROFIT_LOCK_STOP": {
+          "n": 54,
+          "pnl": 6383.4
+        },
+        "REGIME_FLIP": {
+          "n": 100,
+          "pnl": -6719.96
+        },
+        "STOP_LOSS": {
+          "n": 22,
+          "pnl": -5581.56
+        },
+        "TAKE_PROFIT": {
+          "n": 31,
+          "pnl": 12196.02
+        },
+        "WEEKEND_FLATTEN": {
+          "n": 24,
+          "pnl": -321.86
+        }
+      },
+      "by_symbol": {
+        "USDJPY_": {
+          "n": 28,
+          "pnl": -2169.29
+        },
+        "EURGBP_": {
+          "n": 39,
+          "pnl": -2071.49
+        },
+        "EURJPY_": {
+          "n": 29,
+          "pnl": -1918.19
+        },
+        "USDCHF_": {
+          "n": 17,
+          "pnl": -1095.16
+        },
+        "EURUSD_": {
+          "n": 45,
+          "pnl": -831.7
+        },
+        "USDCAD_": {
+          "n": 16,
+          "pnl": -763.07
+        },
+        "XAUUSD_": {
+          "n": 31,
+          "pnl": -415.09
+        },
+        "GBPUSD_": {
+          "n": 27,
+          "pnl": -317.65
+        },
+        "NZDUSD_": {
+          "n": 18,
+          "pnl": -250.9
+        },
+        "XTI_": {
+          "n": 33,
+          "pnl": 208.88
+        },
+        "GBPJPY_": {
+          "n": 19,
+          "pnl": 606.52
+        },
+        "AUDUSD_": {
+          "n": 21,
+          "pnl": 983.88
+        }
+      }
+    },
+    "LAZY": {
+      "trades": 16,
+      "net_pnl": 1344.13,
+      "win_rate_pct": 56.2,
+      "avg_win": 388.71,
+      "avg_loss": -307.75,
+      "expectancy": 84.01,
+      "profit_factor": 1.62,
+      "max_drawdown": 848.83,
+      "max_drawdown_pct": 0.85,
+      "trades_per_day": 0.37,
+      "exit_reasons": {
+        "PROFIT_LOCK": {
+          "n": 1,
+          "pnl": 127.8
+        },
+        "PROFIT_LOCK_STOP": {
+          "n": 2,
+          "pnl": 314.32
+        },
+        "STOP_LOSS": {
+          "n": 7,
+          "pnl": -2154.25
+        },
+        "TAKE_PROFIT": {
+          "n": 6,
+          "pnl": 3056.26
+        }
+      },
+      "by_symbol": {
+        "GBPJPY_": {
+          "n": 2,
+          "pnl": -554.89
+        },
+        "EURGBP_": {
+          "n": 2,
+          "pnl": -122.75
+        },
+        "EURJPY_": {
+          "n": 2,
+          "pnl": -67.51
+        },
+        "AUDUSD_": {
+          "n": 1,
+          "pnl": 127.8
+        },
+        "XAUUSD_": {
+          "n": 1,
+          "pnl": 277.79
+        },
+        "USDCHF_": {
+          "n": 1,
+          "pnl": 307.15
+        },
+        "GBPUSD_": {
+          "n": 3,
+          "pnl": 532.4
+        },
+        "XTI_": {
+          "n": 4,
+          "pnl": 844.14
+        }
+      }
+    }
+  },
+  "top_rejections": {
+    "Correlated risk limit reached: 2 open positio": 391,
+    "Consecutive losses limit reached (3 >= 3, 900": 184,
+    "Consecutive losses limit reached (3 >= 3, 600": 178,
+    "Consecutive losses limit reached (3 >= 3, 300": 178,
+    "Consecutive losses limit reached (3 >= 3, 150": 170,
+    "Consecutive losses limit reached (3 >= 3, 120": 162,
+    "Consecutive losses limit reached (3 >= 3, 180": 156,
+    "Regime change cooldown active (180s remaining": 123,
+    "Spread too wide (6500.0 points > 5000 limit f": 96,
+    "Per-symbol consecutive losses limit reached f": 47,
+    "[USDCAD_] CostFilter REJECT: net RR after cos": 40,
+    "[GBPJPY_] CostFilter REJECT: net RR after cos": 31
+  },
+  "lazy_gate_stats": {
+    "no pullback to H1 EMA20-50 zone": 3524,
+    "no H1 trend": 2152,
+    "VOLATILE regime frozen": 1278,
+    "M5 RSI has not resumed through 50": 1262,
+    "H1 ADX 17 < 25": 737,
+    "H1 ADX 16 < 25": 675,
+    "H1 ADX 18 < 25": 639,
+    "H1 ADX 15 < 25": 620,
+    "H1 ADX 14 < 25": 609,
+    "H1 ADX 20 < 25": 543,
+    "H1 ADX 19 < 25": 537,
+    "H1 ADX 13 < 25": 519,
+    "H1 ADX 21 < 25": 437,
+    "H1 ADX 23 < 25": 399,
+    "H1 ADX 22 < 25": 398
+  },
+  "lazy_scores_seen": [
+    88.7,
+    88.7,
+    88.7,
+    88.9,
+    89.2,
+    89.5,
+    89.7,
+    89.8,
+    90.0,
+    90.0,
+    90.0,
+    90.0,
+    90.0,
+    92.3,
+    98.8
+  ]
+}

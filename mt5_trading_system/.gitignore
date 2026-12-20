@@ -38,3 +38,10 @@ Thumbs.db
 *.mq4
 *.mq5
 *.set
+# Secrets and local runtime state (never commit)
+config/credentials.yaml
+config/panel.env
+data/backups/
+data/logs/
+data/runtime/
+data/mock/

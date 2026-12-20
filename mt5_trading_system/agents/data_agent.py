@@ -1,134 +1,114 @@
-import time
+import datetime
 import logging
 import threading
-import datetime
+import time
+
 from agents.base_agent import BaseAgent
 from core.event_bus import EventBus, Event, EventType
+from utils.mt5_client import TIMEFRAMES
 
 logger = logging.getLogger("mt5_agent_system.data_agent")
 
-try:
-    # pyrefly: ignore [missing-import]
-    import MetaTrader5 as mt5
-    TIMEFRAME_MAP = {
-        "M1": mt5.TIMEFRAME_M1,
-        "M5": mt5.TIMEFRAME_M5,
-        "M15": mt5.TIMEFRAME_M15,
-        "M30": mt5.TIMEFRAME_M30,
-        "H1": mt5.TIMEFRAME_H1,
-        "H4": mt5.TIMEFRAME_H4,
-        "D1": mt5.TIMEFRAME_D1,
-    }
-except ImportError:
-    TIMEFRAME_MAP = {
-        "M1": 1,
-        "M5": 5,
-        "M15": 15,
-        "M30": 30,
-        "H1": 16385,
-        "H4": 16388,
-        "D1": 16408,
-    }
 
 def detect_session(timestamp: float) -> str:
-    # Detect Forex market session based on UTC hour
-    dt = datetime.datetime.fromtimestamp(timestamp, tz=datetime.timezone.utc)
-    hour = dt.hour
+    """Forex session by UTC hour."""
+    hour = datetime.datetime.fromtimestamp(timestamp, tz=datetime.timezone.utc).hour
     if 8 <= hour < 13:
         return "LONDON"
-    elif 13 <= hour < 17:
+    if 13 <= hour < 17:
         return "LONDON_NY_OVERLAP"
-    elif 17 <= hour < 21:
+    if 17 <= hour < 21:
         return "NEW_YORK"
-    elif 21 <= hour or hour < 0:
+    if hour >= 21:
         return "SYDNEY"
-    elif 0 <= hour < 8:
-        return "TOKYO"
-    else:
-        return "TOKYO"
+    return "TOKYO"
+
+
+def _field(rate, name, default=0.0):
+    """Read a field from a numpy rates record (live) or a dict (mock)."""
+    try:
+        return float(rate[name])
+    except (KeyError, ValueError, IndexError):
+        return default
+
 
 class DataAgent(BaseAgent):
-    def __init__(self, event_bus: EventBus, mt5_client, symbols: list, timeframe_str="M1", interval=1.0):
+    """
+    Polls ticks + recent candles for every symbol and publishes MARKET_DATA.
+    The whole pipeline (features -> regime -> traders -> risk -> execution) runs synchronously
+    inside this publish, so one loop iteration processes every symbol once.
+    """
+
+    def __init__(self, event_bus: EventBus, mt5_client, symbols: list, timeframe_str="M5", interval=1.0,
+                 market_hours=None, bars=300):
         super().__init__("DataAgent", event_bus)
         self.mt5 = mt5_client
         self.symbols = symbols
         self.timeframe_str = timeframe_str
         self.interval = interval
+        self.market_hours = market_hours
+        self.bars = bars
         self.thread = None
+        self._was_ready = None
 
     def start(self):
         self.is_running = True
-        logger.info("DataAgent starting background thread...")
-        self.thread = threading.Thread(target=self._fetch_loop, daemon=True)
+        self.thread = threading.Thread(target=self._fetch_loop, daemon=True, name="data-agent")
         self.thread.start()
-        logger.info("DataAgent started.")
-        
+        logger.info(f"DataAgent started: {len(self.symbols)} symbols on {self.timeframe_str}.")
+
     def stop(self):
         self.is_running = False
         if self.thread:
-            self.thread.join(timeout=2.0)
+            self.thread.join(timeout=3.0)
         logger.info("DataAgent stopped.")
 
+    def _sleep(self, seconds):
+        end = time.time() + seconds
+        while self.is_running and time.time() < end:
+            self.record_heartbeat()
+            time.sleep(min(1.0, max(0.0, end - time.time())))
+
     def _fetch_loop(self):
-        timeframe = TIMEFRAME_MAP.get(self.timeframe_str, 1)
+        timeframe = TIMEFRAMES.get(self.timeframe_str, TIMEFRAMES["M5"])
         while self.is_running:
             self.record_heartbeat()
+            ready = self.mt5.is_ready()
+            if ready != self._was_ready:
+                logger.log(logging.INFO if ready else logging.CRITICAL,
+                           "Market data streaming." if ready else "MT5 not connected - market data paused.")
+                self._was_ready = ready
+            if not ready:
+                self._sleep(5.0)
+                continue
+            if self.market_hours is not None and self.market_hours.is_weekend():
+                self._sleep(self.market_hours.weekend_poll_seconds)
+                continue
+
             for symbol in self.symbols:
+                if not self.is_running:
+                    break
                 try:
-                    tick = self.mt5.get_tick(symbol)
-                    rates = self.mt5.copy_rates(symbol, timeframe, 0, 500)
-                    
-                    if tick is not None and rates is not None and len(rates) > 0:
-                        if hasattr(tick, 'bid'):
-                            bid = float(tick.bid)
-                            ask = float(tick.ask)
-                            last_price = float(tick.last) if float(tick.last) != 0.0 else (bid + ask) / 2.0
-                            tick_time = float(tick.time)
-                        else:
-                            bid = float(tick.get('bid', 0.0))
-                            ask = float(tick.get('ask', 0.0))
-                            last_price = float(tick.get('last', (bid + ask) / 2.0))
-                            tick_time = float(tick.get('time', time.time()))
-                        
-                        spread = ask - bid
-                        
-                        candles = []
-                        for rate in rates:
-                            if isinstance(rate, dict):
-                                candles.append({
-                                    "time": int(rate.get('time')),
-                                    "open": float(rate.get('open')),
-                                    "high": float(rate.get('high')),
-                                    "low": float(rate.get('low')),
-                                    "close": float(rate.get('close')),
-                                    "volume": float(rate.get('tick_volume', rate.get('volume', 0.0)))
-                                })
-                            else:
-                                candles.append({
-                                    "time": int(rate['time']),
-                                    "open": float(rate['open']),
-                                    "high": float(rate['high']),
-                                    "low": float(rate['low']),
-                                    "close": float(rate['close']),
-                                    "volume": float(rate['tick_volume'])
-                                })
-                        
-                        session = detect_session(tick_time)
-                        
-                        event_data = {
-                            "type": "MARKET_DATA",
-                            "symbol": symbol,
-                            "bid": bid,
-                            "ask": ask,
-                            "spread": spread,
-                            "last_price": last_price,
-                            "tick_time": tick_time,
-                            "ohlc": candles,
-                            "session": session
-                        }
-                        self.bus.publish(Event(EventType.MARKET_DATA, event_data))
+                    self._publish_symbol(symbol, timeframe)
                 except Exception as e:
-                    logger.error(f"Error in DataAgent fetch loop for {symbol}: {e}")
-            
+                    logger.error(f"DataAgent error for {symbol}: {e}", exc_info=True)
+                self.record_heartbeat()
             time.sleep(self.interval)
 
+    def _publish_symbol(self, symbol, timeframe):
+        tick = self.mt5.get_tick(symbol)
+        rates = self.mt5.copy_rates(symbol, timeframe, 0, self.bars)
+        if tick is None or rates is None or len(rates) == 0:
+            return
+        bid, ask = float(tick.bid), float(tick.ask)
+        last = float(getattr(tick, "last", 0.0) or 0.0) or (bid + ask) / 2.0
+        now = time.time()
+        candles = [{
+            "time": int(r["time"]), "open": float(r["open"]), "high": float(r["high"]),
+            "low": float(r["low"]), "close": float(r["close"]),
+            "volume": _field(r, "tick_volume"),
+        } for r in rates]
+        self.bus.publish(Event(EventType.MARKET_DATA, {
+            "type": "MARKET_DATA", "symbol": symbol, "bid": bid, "ask": ask, "spread": ask - bid,
+            "last_price": last, "tick_time": now, "ohlc": candles, "session": detect_session(now),
+        }))

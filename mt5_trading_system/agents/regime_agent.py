@@ -11,6 +11,7 @@ class RegimeAgent(BaseAgent):
         self.state_store = state_store
         self.bus.subscribe(EventType.FEATURES, self.process_features)
         self.atr_history = {}
+        self.raw_regime_history = {}
 
     def start(self):
         self.is_running = True
@@ -65,8 +66,6 @@ class RegimeAgent(BaseAgent):
             raw_regime = prev_regime if prev_regime else MarketRegime.SIDEWAYS
 
         # Buffer raw classifications to enforce stability
-        if not hasattr(self, 'raw_regime_history'):
-            self.raw_regime_history = {}
         if symbol not in self.raw_regime_history:
             self.raw_regime_history[symbol] = []
             
@@ -102,7 +101,8 @@ class RegimeAgent(BaseAgent):
             session=session,
             current_volatility=atr,
             timestamp=timestamp,
-            ohlc=payload['ohlc']
+            ohlc=payload['ohlc'],
+            spread_median=payload.get('spread_median', 0.0)
         )
         self.state_store.update_market_state(symbol, new_state)
 

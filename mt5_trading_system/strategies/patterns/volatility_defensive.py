@@ -1,5 +1,6 @@
 import logging
 from strategies.base_strategy import BaseStrategy
+from strategies.patterns.gaps import grid_gap
 
 logger = logging.getLogger("mt5_agent_system.patterns.volatility_defensive")
 
@@ -15,20 +16,7 @@ class VolatilityDefensivePattern(BaseStrategy):
         self.profit_target = profit_target
 
     def _get_symbol_gap(self, symbol: str, atr: float) -> float:
-        if "XAU" in symbol or "GOLD" in symbol:
-            return max(5.0, min(12.0, self.wide_gap if self.wide_gap else 6.0))
-        elif "XAG" in symbol or "SILVER" in symbol:
-            return max(0.50, min(1.50, 3.0 * atr if atr > 0 else 0.80))
-        elif "BTC" in symbol:
-            return max(500.0, 3.0 * atr if atr > 0 else 800.0)
-        elif "XTI" in symbol or "OIL" in symbol:
-            return max(1.50, 3.0 * atr if atr > 0 else 2.50)
-        elif "JPY" in symbol:
-            return max(0.35, 2.5 * atr if atr > 0 else 0.45)
-        elif "NAS" in symbol or "US100" in symbol:
-            return max(30.0, 3.5 * atr if atr > 0 else 40.0)
-        else: # FX pairs
-            return max(0.0035, 2.5 * atr if atr > 0 else 0.0040)
+        return grid_gap("VOLATILITY", symbol, atr)
 
     def analyze(self, market_state, existing_positions=None) -> dict | None:
         symbol = market_state.symbol

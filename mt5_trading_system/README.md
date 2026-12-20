@@ -1,100 +1,126 @@
-# MetaTrader 5 Multi-Agent Algorithmic Trading Platform
+# MT5 Dual-Agent Trading Platform
 
-A production-grade, event-driven, multi-agent automated trading platform written in Python, interfacing directly with the **MetaTrader 5 (MT5)** terminal. The platform uses a real-time market regime detection engine to dynamically switch strategies, manage portfolio-level exposure, and execute orders with strict risk guardrails.
+An event-driven trading bot for the **MetaTrader 5** terminal, written in Python. It has two
+independent trading agents and a private web panel for monitoring and control. It is designed
+to run 24/5 on a Windows PC.
 
----
+| Agent | What it does | Magic | Risk / trade | Reward:risk |
+|---|---|---|---|---|
+| **ACTIVE** | Follows the market. Picks a RANGE, TREND or VOLATILITY pattern from the current regime (sideways / up / down / volatile) and trades M5 entries. | 223001 | 0.25 % | ≥ 1.5 |
+| **LAZY** | Takes at most **one** trade a day: the best-scoring H1 trend-pullback setup with an M5 confirmation. Then it sleeps. | 223002 | 0.50 % | 2.0 |
 
-## 🏗 Architecture Overview
+Both agents share one exit policy, the **profit lock**:
+- Reaching take-profit is the full win (100 %).
+- Once a trade has been 50 % of the way to its target, it may not give back below 30 % of
+  the target, and the lock trails 40 % behind the best level reached. The broker SL is moved
+  to the lock level, so it is enforced even if the bot is offline.
+- The ACTIVE agent also cuts losers early when the regime flips against them or momentum
+  stays adverse.
 
-The system utilizes a decoupled, asynchronous agent-based architecture coordinated by a central, in-memory **EventBus**:
+> No strategy wins every trade. The edge here comes from selectivity and from winners being
+> larger than losers. Check `tests/replay/replay_traders.py` results and the demo track record
+> before risking real money.
 
-```mermaid
-graph TD
-    DataAgent[DataAgent] -->|MARKET_DATA| EventBus(EventBus)
-    FeatureAgent[FeatureAgent] -->|FEATURES| EventBus
-    RegimeAgent[RegimeAgent] -->|REGIME_CHANGE| EventBus
-    StrategyAgent[StrategyAgent] -->|TRADE_INTENT| EventBus
-    RiskAgent[RiskAgent] -->|ORDER_APPROVED / REJECTED| EventBus
-    ExecutionAgent[ExecutionAgent] -->|ORDER_STATUS| EventBus
-    AuditAgent[AuditAgent] -->|Logs database| EventBus
-    Supervisor[Supervisor Watchdog] -->|Monitors heartbeats| EventBus
+## Quick start
+
+```powershell
+pip install -r requirements.txt
+copy config\panel.env.example config\panel.env    # set PANEL_PASSWORD / PANEL_SECRET
+python main.py                  # live: uses whatever account the MT5 terminal is logged into
+python main.py --mode mock      # simulated broker, no real orders, separate DB (data/mock/)
+```
+Open <http://127.0.0.1:5000> and sign in. To run it 24/5 and reach the panel from your phone,
+see **[deploy/tunnel.md](deploy/tunnel.md)**.
+
+Safety rails:
+- The bot refuses to trade on a **real** account unless `ALLOW_REAL_ACCOUNT=1` is set.
+- If the MT5 terminal disconnects, the bot stops placing orders and keeps tracking positions
+  until it reconnects. It never falls back to simulated prices in live mode.
+
+## Architecture
+
+```
+DataAgent ─MARKET_DATA─► FeatureAgent ─FEATURES─► RegimeAgent (StateStore, REGIME_CHANGE)
+    │
+    └─MARKET_DATA─► StrategyAgent ─► ActiveTrader / LazyTrader ─TRADE_INTENT─► RiskAgent
+                                                                    │ ORDER_APPROVED
+                                                                    ▼
+                         ExitManager ◄── ExecutionAgent (broker sync 1 s) ─ORDER_STATUS─► AuditAgent (SQLite)
+                                                                                     └─► AlertAgent (Telegram/Discord)
+Supervisor watchdog · MT5 reconnect monitor · Web panel (FastAPI, 127.0.0.1:5000)
 ```
 
-### 🛰 Agent Responsibilities
-1. **DataAgent (`agents/data_agent.py`):** Fetches live ticks, monitors bid/ask spreads, and streams real-time market candles into the EventBus.
-2. **FeatureAgent (`agents/feature_agent.py`):** Computes rolling technical indicators (EMA, ATR, RSI, ADX, MACD, and Bollinger Bands) and consolidation squeeze triggers.
-3. **RegimeAgent (`agents/regime_agent.py`):** Dynamically classifies the current market regime (`UPTREND`, `DOWNTREND`, `SIDEWAYS`, `VOLATILE`, or `NEWS`).
-4. **StrategyAgent (`agents/strategy_agent.py`):** Maps the current regime to the active strategy (Uptrend/Downtrend trend-following, or Sideways mean-reversion).
-5. **RiskAgent (`agents/risk_agent.py`):** Evaluates trade intents against strict portfolio risk caps (max 5.0%), USD correlation limits, consecutive loss thresholds, and daily drawdowns. Dynamically sizes lots based on SL distance.
-6. **ExecutionAgent (`agents/execution_agent.py`):** Dispatches trades to the MT5 terminal and manages the Order State Machine (`PENDING`, `FILLED`, `PARTIAL`, `CLOSED`, `CANCELLED`).
-7. **AuditAgent (`agents/audit_agent.py`):** Records all ticks, regimes, indicators, trade events, and execution logs to a persistent SQLite/PostgreSQL store.
-8. **SupervisorAgent (`core/supervisor.py`):** A daemon thread checking agent heartbeats and system health metrics (CPU, RAM growth, DB size, and event latency lag).
+- The event bus is synchronous. One DataAgent pass runs every symbol through features,
+  regime, traders, risk and execution, in that order.
+- **RiskAgent** checks, in order:
+  1. agent run-state and market hours;
+  2. price sanity and reward:risk;
+  3. cooldowns;
+  4. daily loss limit (realized + floating, resets 00:00 UTC);
+  5. loss streaks;
+  6. spread limit per asset class;
+  7. position size from the agent's risk %;
+  8. exposure, portfolio risk and USD-direction correlation;
+  9. commission-aware expectancy.
+- **ExecutionAgent**:
+  - gives every order exactly one final status (FILLED or REJECTED);
+  - records every close with net P&L from broker deal history and a `close_reason`
+    (`TAKE_PROFIT`, `STOP_LOSS`, `PROFIT_LOCK…`, `FAST_CUT…`, `REGIME_FLIP…`,
+    `WEEKEND_FLATTEN`, `PANEL_STOP`, …).
+- **Market hours (UTC):**
+  - new entries Mon 00:05 → Fri 20:00;
+  - ACTIVE positions are flattened Fri 20:45;
+  - polling slows at weekends.
 
----
-
-## 📁 Repository Directory Structure
+## Folder layout
 
 ```text
 mt5_trading_system/
-├── agents/                 # Multi-agent implementations
-│   ├── base_agent.py       # Base agent class with heartbeat telemetry
-│   ├── data_agent.py       # Live tick and candle streamer
-│   ├── feature_agent.py    # Math/indicator processing agent
-│   ├── regime_agent.py     # Market state detector
-│   ├── strategy_agent.py   # Strategy switching orchestrator
-│   ├── risk_agent.py       # Sizing & global portfolio risk validator
-│   ├── execution_agent.py  # MT5 order sender
-│   └── audit_agent.py      # SQLite logger agent
-├── config/                 # System configuration
-│   └── risk_limits.yaml    # Cooldowns, risk metrics, and drawdown rules
-├── core/                   # Core system engines
-│   ├── event_bus.py        # Central event publisher/subscriber
-│   ├── state.py            # Global memory state
-│   └── supervisor.py       # Heartbeat supervisor & watchdog
-├── dashboard/              # Monitoring UI
-│   ├── app.py              # Flask server
-│   └── static/             # Frontend app files
-├── scripts/                # Utility & startup scripts
-├── strategies/             # Regime strategies
-│   ├── base_strategy.py    # Common strategy base class
-│   ├── uptrend.py          # Trend-following buy breakout
-│   ├── downtrend.py        # Trend-following sell breakout
-│   └── sideways.py         # Volatility squeeze mean-reversion
-├── tests/                  # Replay backtester & unit tests
-│   └── replay/
-│       └── backtester.py   # Historic candle stream replay simulator
-└── utils/                  # Utility classes
-    ├── analytics.py        # Transition matrix and metrics engine
-    ├── db_logger.py        # SQLite/PostgreSQL interface
-    └── mt5_client.py       # Dynamic MT5 connector with auto-recovery
+├── main.py                 entry point (--mode live|mock, --no-panel, --port)
+├── agents/                 data, feature, regime, strategy (router), risk, execution, audit, alert
+├── traders/                active_trader, lazy_trader, exit_manager (profit lock / fast cut)
+├── strategies/patterns/    range_grid, trend_grid, volatility_defensive, adaptive_controller, gaps
+├── strategies/legacy/      original single-regime strategies (old backtester only)
+├── core/                   event_bus, state, control (agent run-state), market_hours, supervisor, recovery_manager
+├── utils/                  mt5_client (live + mock broker), symbols (asset classes), indicators, db_logger, analytics
+├── dashboard/              FastAPI panel + login (auth.py), static/ (index, login, panel.js/css)
+├── config/                 settings.yaml, risk_limits.yaml, traders.yaml, *.example templates
+├── deploy/                 run_bot.ps1 (auto-restart), register_task.ps1, tunnel.md
+├── scripts/diagnostics/    check_pnl, why_losing, inspect_*, check_mt5_history
+├── scripts/maintenance/    clean_trades_db (one-off audit cleanup), cleanup_db
+├── scripts/manual/         demo_smoke (1 demo order end-to-end), alerts_smoke
+├── tests/unit/             pytest suite
+└── tests/replay/           replay_traders.py (both agents on MT5 history), backtester.py (legacy)
 ```
 
----
+## Configuration
 
-## ⚙️ Configuration
+| File | Contents |
+|---|---|
+| `config/traders.yaml` | Per-agent magic, risk %, reward:risk, limits, Lazy setup thresholds, exit (profit-lock) thresholds, market hours |
+| `config/risk_limits.yaml` | Portfolio limits: daily loss %, portfolio risk %, max lots, spread limits per asset class, cooldowns, commission |
+| `config/settings.yaml` | Symbols and timeframes |
+| `config/panel.env` | Panel password and session secret (gitignored) |
+| `config/credentials.yaml` | Telegram/Discord alert tokens (gitignored) |
 
-System parameters and risk limits are configured in `config/risk_limits.yaml`:
-```yaml
-risk_per_trade_pct: 1.0        # Risk 1.0% of balance per trade
-max_portfolio_risk_pct: 5.0    # Cap aggregate open SL risk at 5.0%
-max_daily_loss_pct: 3.0        # Max daily loss drawdown cap
-max_consecutive_losses: 3      # Consecutive loss shutdown trigger
-max_spread_points: 20          # Filter wide spreads
-atr_threshold: 0.0012          # Volatility positioning filter
+## Testing
+
+```powershell
+python -m pytest                                         # unit tests (no terminal needed)
+python tests/replay/replay_traders.py --days 60          # both agents on 60 days of MT5 history
+python scripts/manual/demo_smoke.py EURUSD_              # one 0.01-lot order on the DEMO account
+python scripts/diagnostics/check_pnl.py                  # today's realized P&L by symbol
 ```
 
----
+Trade rows in `data/trading_system.db` have these statuses:
 
-## 🔬 Testing & Validation
+| Status | Meaning |
+|---|---|
+| `PENDING` | Sent, awaiting a final status |
+| `OPEN` | Filled |
+| `CLOSED` | Closed |
+| `REJECTED` | Refused by the broker or pre-flight checks |
+| `STALE` | Never received a final status |
+| `VOID` | Not a real trade (for example, legacy mock artefacts) |
 
-To validate the multi-agent execution pipeline without live connection dependencies, run the historical replay harness:
-
-```bash
-python tests/replay/backtester.py
-```
-
-To view advanced performance metrics, regime win rates, and matrix transitions:
-
-```bash
-python -c "from utils.analytics import PerformanceAnalytics; print(PerformanceAnalytics('data/backtest_system.db').generate_report())"
-```
+Analytics and the panel count only `CLOSED` rows.

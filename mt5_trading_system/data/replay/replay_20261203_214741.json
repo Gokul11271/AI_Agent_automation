@@ -1,0 +1,65 @@
+{
+  "days": 10,
+  "symbols": [
+    "EURUSD_",
+    "GBPUSD_",
+    "XAUUSD_",
+    "USDJPY_",
+    "AUDUSD_"
+  ],
+  "start_balance": 100000.0,
+  "end_balance": 99850.88,
+  "agents": {
+    "LAZY": {
+      "trades": 1,
+      "net_pnl": -149.12,
+      "win_rate_pct": 0.0,
+      "avg_win": 0,
+      "avg_loss": -149.12,
+      "expectancy": -149.12,
+      "profit_factor": 0.0,
+      "max_drawdown": 149.12,
+      "max_drawdown_pct": 0.15,
+      "trades_per_day": 0.14,
+      "exit_reasons": {
+        "STOP_LOSS": {
+          "n": 1,
+          "pnl": -149.12
+        }
+      },
+      "by_symbol": {
+        "USDJPY_": {
+          "n": 1,
+          "pnl": -149.12
+        }
+      }
+    }
+  },
+  "top_rejections": {
+    "[EURUSD_] CostFilter REJECT: net RR after cos": 2,
+    "Regime change cooldown active (180s remaining": 1
+  },
+  "lazy_gate_stats": {
+    "session TOKYO": 694,
+    "no pullback to H1 EMA20-50 zone": 604,
+    "VOLATILE regime frozen": 200,
+    "no H1 trend": 142,
+    "H1 ADX 22 < 25": 95,
+    "H1 ADX 16 < 25": 91,
+    "H1 ADX 23 < 25": 90,
+    "H1 ADX 24 < 25": 80,
+    "H1 ADX 21 < 25": 72,
+    "H1 ADX 20 < 25": 70,
+    "H1 ADX 11 < 25": 68,
+    "H1 ADX 17 < 25": 65,
+    "M5 RSI has not resumed through 50": 65,
+    "H1 ADX 12 < 25": 64,
+    "H1 ADX 18 < 25": 60
+  },
+  "lazy_scores_seen": [
+    79.4,
+    82.7,
+    89.1,
+    90.0
+  ]
+}

@@ -1,0 +1,134 @@
+{
+  "label": "L80",
+  "overrides": [
+    "traders.LAZY.min_score=80"
+  ],
+  "days": 60,
+  "symbols": [
+    "EURUSD_",
+    "GBPUSD_",
+    "USDJPY_",
+    "AUDUSD_",
+    "USDCAD_",
+    "USDCHF_",
+    "NZDUSD_",
+    "EURJPY_",
+    "GBPJPY_",
+    "EURGBP_",
+    "XAUUSD_",
+    "XTI_",
+    "BTCUSD_"
+  ],
+  "start_balance": 100000.0,
+  "end_balance": 98511.86,
+  "agents": {
+    "LAZY": {
+      "trades": 18,
+      "net_pnl": -1488.14,
+      "win_rate_pct": 38.9,
+      "avg_win": 190.05,
+      "avg_loss": -256.23,
+      "expectancy": -82.67,
+      "profit_factor": 0.47,
+      "max_drawdown": 1551.94,
+      "max_drawdown_pct": 1.55,
+      "trades_per_day": 0.42,
+      "exit_reasons": {
+        "PROFIT_LOCK": {
+          "n": 1,
+          "pnl": 127.8
+        },
+        "PROFIT_LOCK_STOP": {
+          "n": 4,
+          "pnl": 519.95
+        },
+        "STOP_LOSS": {
+          "n": 11,
+          "pnl": -2818.49
+        },
+        "TAKE_PROFIT": {
+          "n": 2,
+          "pnl": 682.6
+        }
+      },
+      "by_symbol": {
+        "XTI_": {
+          "n": 2,
+          "pnl": -1040.5
+        },
+        "GBPJPY_": {
+          "n": 2,
+          "pnl": -556.07
+        },
+        "EURGBP_": {
+          "n": 2,
+          "pnl": -328.22
+        },
+        "EURUSD_": {
+          "n": 3,
+          "pnl": -282.6
+        },
+        "USDCHF_": {
+          "n": 2,
+          "pnl": -72.63
+        },
+        "AUDUSD_": {
+          "n": 1,
+          "pnl": 127.8
+        },
+        "XAUUSD_": {
+          "n": 1,
+          "pnl": 285.08
+        },
+        "GBPUSD_": {
+          "n": 5,
+          "pnl": 379.0
+        }
+      }
+    }
+  },
+  "top_rejections": {
+    "[EURGBP_] CostFilter REJECT: net RR after cos": 13,
+    "[USDCAD_] CostFilter REJECT: net RR after cos": 5,
+    "Spread too wide (6500.0 points > 5000 limit f": 4,
+    "[GBPUSD_] CostFilter REJECT: E[net] $-0.61 <=": 1,
+    "Regime change cooldown active (180s remaining": 1,
+    "[EURGBP_] CostFilter REJECT: E[net] $-0.47 <=": 1,
+    "[EURUSD_] CostFilter REJECT: E[net] $-0.18 <=": 1,
+    "[USDCHF_] CostFilter REJECT: net RR after cos": 1
+  },
+  "lazy_gate_stats": {
+    "no pullback to H1 EMA20-50 zone": 4285,
+    "no H1 trend": 2535,
+    "VOLATILE regime frozen": 1859,
+    "M5 RSI has not resumed through 50": 1583,
+    "H1 ADX 17 < 25": 815,
+    "H1 ADX 16 < 25": 790,
+    "H1 ADX 18 < 25": 758,
+    "H1 ADX 15 < 25": 729,
+    "H1 ADX 14 < 25": 697,
+    "H1 ADX 19 < 25": 666,
+    "H1 ADX 20 < 25": 651,
+    "H1 ADX 13 < 25": 540,
+    "H1 ADX 22 < 25": 487,
+    "H1 ADX 21 < 25": 479,
+    "H1 ADX 23 < 25": 458
+  },
+  "lazy_scores_seen": [
+    88.7,
+    88.7,
+    88.9,
+    89.2,
+    89.5,
+    89.7,
+    89.8,
+    90.0,
+    90.0,
+    90.0,
+    90.0,
+    90.0,
+    90.0,
+    95.1,
+    98.8
+  ]
+}

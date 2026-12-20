@@ -1,0 +1,82 @@
+{
+  "days": 5,
+  "symbols": [
+    "EURUSD_",
+    "XAUUSD_",
+    "USDJPY_"
+  ],
+  "start_balance": 100000.0,
+  "end_balance": 101067.23,
+  "agents": {
+    "ACTIVE": {
+      "trades": 49,
+      "net_pnl": 1067.23,
+      "win_rate_pct": 49.0,
+      "avg_win": 261.52,
+      "avg_loss": -208.37,
+      "expectancy": 21.78,
+      "profit_factor": 1.2,
+      "max_drawdown": 1463.09,
+      "max_drawdown_pct": 1.46,
+      "trades_per_day": 13.72,
+      "exit_reasons": {
+        "BREAKEVEN_STOP": {
+          "n": 6,
+          "pnl": 740.51
+        },
+        "BROKER": {
+          "n": 5,
+          "pnl": 669.67
+        },
+        "END_OF_REPLAY": {
+          "n": 2,
+          "pnl": 385.54
+        },
+        "FAST_CUT": {
+          "n": 4,
+          "pnl": -719.35
+        },
+        "REGIME_FLIP": {
+          "n": 5,
+          "pnl": -306.66
+        },
+        "STOP_LOSS": {
+          "n": 16,
+          "pnl": -4183.3
+        },
+        "TAKE_PROFIT": {
+          "n": 11,
+          "pnl": 4480.82
+        }
+      },
+      "by_symbol": {
+        "XAUUSD_": {
+          "n": 34,
+          "pnl": 335.95
+        },
+        "USDJPY_": {
+          "n": 8,
+          "pnl": 358.74
+        },
+        "EURUSD_": {
+          "n": 7,
+          "pnl": 372.54
+        }
+      }
+    }
+  },
+  "top_rejections": {
+    "Correlated risk limit reached: 2 open positio": 122,
+    "Symbol exposure limit exceeded (2.00 > 1.50 l": 116,
+    "Symbol exposure limit exceeded (1.62 > 1.50 l": 30,
+    "Regime change cooldown active (180s remaining": 24,
+    "Per-symbol consecutive losses limit reached f": 7,
+    "Consecutive losses limit reached (3 >= 3, 180": 4,
+    "Consecutive losses limit reached (3 >= 3, 150": 4,
+    "Consecutive losses limit reached (3 >= 3, 120": 4,
+    "Consecutive losses limit reached (3 >= 3, 900": 4,
+    "Consecutive losses limit reached (3 >= 3, 600": 4,
+    "Consecutive losses limit reached (3 >= 3, 300": 3,
+    "[USDJPY_] CostFilter REJECT: net RR after cos": 3
+  }
+}

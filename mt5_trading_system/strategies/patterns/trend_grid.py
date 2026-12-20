@@ -1,5 +1,6 @@
 import logging
 from strategies.base_strategy import BaseStrategy
+from strategies.patterns.gaps import grid_gap
 
 logger = logging.getLogger("mt5_agent_system.patterns.trend_grid")
 
@@ -15,20 +16,7 @@ class TrendGridPattern(BaseStrategy):
         self.profit_target = profit_target
 
     def _get_symbol_gap(self, symbol: str, atr: float) -> float:
-        if "XAU" in symbol or "GOLD" in symbol:
-            return max(2.5, min(5.0, self.default_gap if self.default_gap else 3.0))
-        elif "XAG" in symbol or "SILVER" in symbol:
-            return max(0.25, min(0.80, 2.0 * atr if atr > 0 else 0.40))
-        elif "BTC" in symbol:
-            return max(250.0, 2.0 * atr if atr > 0 else 400.0)
-        elif "XTI" in symbol or "OIL" in symbol:
-            return max(0.80, 2.0 * atr if atr > 0 else 1.20)
-        elif "JPY" in symbol:
-            return max(0.20, 1.8 * atr if atr > 0 else 0.28)
-        elif "NAS" in symbol or "US100" in symbol:
-            return max(15.0, 2.5 * atr if atr > 0 else 20.0)
-        else: # FX pairs
-            return max(0.0020, 1.8 * atr if atr > 0 else 0.0025)
+        return grid_gap("TREND", symbol, atr)
 
     def analyze(self, market_state, existing_positions=None) -> dict | None:
         symbol = market_state.symbol

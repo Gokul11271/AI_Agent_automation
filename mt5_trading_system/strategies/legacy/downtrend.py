@@ -1,4 +1,4 @@
-from .base_strategy import BaseStrategy
+from strategies.base_strategy import BaseStrategy
 
 class DowntrendStrategy(BaseStrategy):
     def __init__(self):

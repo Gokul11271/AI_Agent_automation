@@ -1,0 +1,57 @@
+# =====================================================================
+# Two independent trading agents. Each has its own magic number, risk,
+# limits and exit behaviour. Start/Pause/Stop them from the web panel.
+# =====================================================================
+
+# Trading week (UTC). No NEW entries outside this window; ACTIVE positions
+# are flattened before the weekend gap. Crypto is excluded unless listed.
+market_hours:
+  week_open:  { weekday: 0, time: "00:05" }   # Monday 00:05 UTC
+  entry_cutoff: { weekday: 4, time: "20:00" } # Friday 20:00 UTC - no new entries after
+  flatten_at: { weekday: 4, time: "20:45" }   # Friday 20:45 UTC - close ACTIVE positions
+  weekend_poll_seconds: 60
+  trade_weekends: []                          # e.g. ["CRYPTO"] to allow BTC on weekends
+
+traders:
+  ACTIVE:
+    enabled: true
+    magic: 223001
+    risk_per_trade_pct: 0.25        # % of day-start balance risked at the stop
+    min_reward_to_risk: 1.5         # TP distance >= 1.5 x SL distance
+    max_positions_per_symbol: 2
+    max_concurrent_positions: 3
+    flatten_before_weekend: true
+    no_trade_regimes: [NEWS]        # real freeze during news spikes
+    exit:
+      arm_at_progress: 0.50         # profit-lock arms once peak profit reaches 50% of target
+      lock_floor_progress: 0.30     # ...then never gives back below 30% of target
+      trail_gap_progress: 0.40      # lock trails at (peak - 40%), e.g. peak 90% -> lock 50%
+      breakeven_at_progress: 0.60   # move broker SL to entry + costs at 60% of target
+      regime_flip: m5               # close a LOSING trade when the regime turns against it: off | m5 | h1
+      fast_cut: true                # close a losing trade on sustained adverse momentum
+      fast_cut_loss_progress: 0.50  # adverse move >= 50% of SL distance...
+      fast_cut_bars: 3              # ...held for this many M5 bars with momentum against
+
+  LAZY:
+    enabled: true
+    magic: 223002
+    risk_per_trade_pct: 0.50
+    min_reward_to_risk: 2.0
+    max_trades_per_day: 1
+    flatten_before_weekend: false   # broker SL/TP protect it over the weekend
+    no_trade_regimes: [NEWS, VOLATILE]
+    window_start_utc: "10:00"       # look for the day's best setup between these times
+    window_end_utc: "17:00"
+    sessions: [LONDON, LONDON_NY_OVERLAP]
+    min_score: 70                   # 0-100 setup quality; below this, no trade today
+    h1_adx_min: 25
+    pullback_lookback_h1: 3
+    max_spread_ratio: 1.2           # spread must be <= 1.2 x its recent median
+    sl_atr_min: 1.0                 # SL at least 1 x H1 ATR beyond entry
+    tp_r_multiple: 2.0              # TP = 2 x SL distance
+    exit:
+      arm_at_progress: 0.50
+      lock_floor_progress: 0.30
+      trail_gap_progress: 0.40
+      breakeven_at_progress: 0.60
+      fast_cut: false               # give the high-conviction trade room to work
